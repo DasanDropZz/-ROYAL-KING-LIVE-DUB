@@ -1,0 +1,439 @@
+package com.royalking.livedub
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import com.google.mlkit.nl.translate.Translation
+import com.google.mlkit.nl.translate.Translator
+import com.google.mlkit.nl.translate.TranslatorOptions
+import java.util.Locale
+
+private data class SourceLanguage(
+    val label: String,
+    val speechTag: String,
+    val mlKitCode: String
+)
+
+class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
+    private val gold = Color(0xFFD4AF37)
+    private val dark = Color(0xFF101010)
+
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var translator: Translator? = null
+
+    private val languages = listOf(
+        SourceLanguage("English", "en-IN", "en"),
+        SourceLanguage("Hindi", "hi-IN", "hi"),
+        SourceLanguage("Telugu", "te-IN", "te"),
+        SourceLanguage("Kannada", "kn-IN", "kn"),
+        SourceLanguage("Malayalam", "ml-IN", "ml"),
+        SourceLanguage("French", "fr-FR", "fr"),
+        SourceLanguage("Spanish", "es-ES", "es"),
+        SourceLanguage("German", "de-DE", "de"),
+        SourceLanguage("Japanese", "ja-JP", "ja"),
+        SourceLanguage("Korean", "ko-KR", "ko"),
+        SourceLanguage("Arabic", "ar-SA", "ar"),
+        SourceLanguage("Chinese", "zh-CN", "zh")
+    )
+
+    private var selectedLanguage by mutableStateOf(languages.first())
+    private var listening by mutableStateOf(false)
+    private var status by mutableStateOf("Ready. Choose a language and tap Start.")
+    private var sourceText by mutableStateOf("")
+    private var tamilText by mutableStateOf("")
+
+    private val permissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) startListeningNow()
+            else status = "Microphone permission is required."
+        }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        tts = TextToSpeech(this, this)
+        setContent { RoyalKingScreen() }
+    }
+
+    override fun onInit(statusCode: Int) {
+        ttsReady = statusCode == TextToSpeech.SUCCESS
+        if (ttsReady) tts?.language = Locale("ta", "IN")
+    }
+
+    @Composable
+    private fun RoyalKingScreen() {
+        var expanded by remember { mutableStateOf(false) }
+
+        MaterialTheme(
+            colorScheme = darkColorScheme(
+                primary = gold,
+                onPrimary = Color.Black,
+                background = dark,
+                surface = Color(0xFF1B1B1B),
+                onSurface = Color.White
+            )
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = dark
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Spacer(Modifier.height(24.dp))
+
+                    Text("♛", color = gold, fontSize = 48.sp)
+
+                    Text(
+                        "ROYAL KING",
+                        color = gold,
+                        fontSize = 28.sp,
+                        fontWeight = FontWeight.Black
+                    )
+
+                    Text(
+                        "LIVE DUB",
+                        color = Color.White,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 5.sp
+                    )
+
+                    Spacer(Modifier.height(8.dp))
+
+                    Text(
+                        "Speak in another language • Hear Tamil",
+                        color = Color.LightGray
+                    )
+
+                    Spacer(Modifier.height(28.dp))
+
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = Color(0xFF202020)
+                        )
+                    ) {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp)
+                        ) {
+                            Text(
+                                "SOURCE LANGUAGE",
+                                color = gold,
+                                fontWeight = FontWeight.Bold
+                            )
+
+                            Spacer(Modifier.height(8.dp))
+
+                            Box {
+                                OutlinedButton(
+                                    onClick = { expanded = true },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        selectedLanguage.label,
+                                        color = Color.White
+                                    )
+                                }
+
+                                DropdownMenu(
+                                    expanded = expanded,
+                                    onDismissRequest = { expanded = false }
+                                ) {
+                                    languages.forEach { language ->
+                                        DropdownMenuItem(
+                                            text = { Text(language.label) },
+                                            onClick = {
+                                                selectedLanguage = language
+                                                expanded = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(Modifier.height(12.dp))
+
+                            Button(
+                                onClick = {
+                                    if (listening) {
+                                        stopListening()
+                                    } else {
+                                        if (
+                                            ContextCompat.checkSelfPermission(
+                                                this@MainActivity,
+                                                Manifest.permission.RECORD_AUDIO
+                                            ) == PackageManager.PERMISSION_GRANTED
+                                        ) {
+                                            startListeningNow()
+                                        } else {
+                                            permissionLauncher.launch(
+                                                Manifest.permission.RECORD_AUDIO
+                                            )
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = gold,
+                                    contentColor = Color.Black
+                                )
+                            ) {
+                                Text(
+                                    if (listening) "STOP LISTENING"
+                                    else "START LIVE MIC DUB",
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            Spacer(Modifier.height(8.dp))
+                            Text(status, color = Color.LightGray, fontSize = 13.sp)
+                        }
+                    }
+
+                    Spacer(Modifier.height(18.dp))
+
+                    OutputCard(
+                        "ORIGINAL SPEECH",
+                        sourceText.ifBlank {
+                            "Your recognized speech will appear here."
+                        }
+                    )
+
+                    Spacer(Modifier.height(12.dp))
+
+                    OutputCard(
+                        "TAMIL TRANSLATION",
+                        tamilText.ifBlank {
+                            "தமிழ் மொழிபெயர்ப்பு இங்கே தோன்றும்."
+                        }
+                    )
+
+                    Spacer(Modifier.height(12.dp))
+
+                    OutlinedButton(
+                        onClick = {
+                            if (tamilText.isNotBlank() && ttsReady) {
+                                tts?.speak(
+                                    tamilText,
+                                    TextToSpeech.QUEUE_FLUSH,
+                                    null,
+                                    "royal-tamil"
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            "▶ PLAY TAMIL VOICE",
+                            color = gold,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Spacer(Modifier.height(20.dp))
+
+                    Text(
+                        "MVP BUILD • Microphone translation only",
+                        color = Color.Gray,
+                        fontSize = 11.sp
+                    )
+
+                    Text(
+                        "Playback capture and video-file dubbing are not included yet.",
+                        color = Color.Gray,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun OutputCard(title: String, body: String) {
+        Card(
+            colors = CardDefaults.cardColors(
+                containerColor = Color(0xFF202020)
+            )
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
+            ) {
+                Text(
+                    title,
+                    color = gold,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp
+                )
+
+                Spacer(Modifier.height(8.dp))
+                Text(body, color = Color.White, fontSize = 16.sp)
+            }
+        }
+    }
+
+    private fun startListeningNow() {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            status = "Speech recognition is not available on this device."
+            return
+        }
+
+        speechRecognizer?.destroy()
+
+        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).also {
+            it.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {
+                    status = "Listening… speak now."
+                }
+
+                override fun onBeginningOfSpeech() {
+                    listening = true
+                }
+
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+
+                override fun onEndOfSpeech() {
+                    listening = false
+                    status = "Processing speech…"
+                }
+
+                override fun onError(error: Int) {
+                    listening = false
+                    status = "Speech recognition error $error. Tap Start again."
+                }
+
+                override fun onResults(results: Bundle?) {
+                    listening = false
+
+                    val text = results
+                        ?.getStringArrayList(
+                            SpeechRecognizer.RESULTS_RECOGNITION
+                        )
+                        ?.firstOrNull()
+                        .orEmpty()
+
+                    if (text.isNotBlank()) {
+                        sourceText = text
+                        translateToTamil(text)
+                    } else {
+                        status = "No speech detected. Please try again."
+                    }
+                }
+
+                override fun onPartialResults(partialResults: Bundle?) {
+                    val partial = partialResults
+                        ?.getStringArrayList(
+                            SpeechRecognizer.RESULTS_RECOGNITION
+                        )
+                        ?.firstOrNull()
+
+                    if (!partial.isNullOrBlank()) {
+                        sourceText = partial
+                    }
+                }
+
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
+        }
+
+        val intent = Intent(
+            RecognizerIntent.ACTION_RECOGNIZE_SPEECH
+        ).apply {
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+            )
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE,
+                selectedLanguage.speechTag
+            )
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+
+        listening = true
+        status = "Starting microphone…"
+        speechRecognizer?.startListening(intent)
+    }
+
+    private fun translateToTamil(text: String) {
+        status = "Downloading language model if needed…"
+
+        translator?.close()
+
+        val options = TranslatorOptions.Builder()
+            .setSourceLanguage(selectedLanguage.mlKitCode)
+            .setTargetLanguage("ta")
+            .build()
+
+        translator = Translation.getClient(options)
+
+        translator?.downloadModelIfNeeded()
+            ?.addOnSuccessListener {
+                translator?.translate(text)
+                    ?.addOnSuccessListener { translated ->
+                        tamilText = translated
+                        status = "Tamil translation ready."
+
+                        if (ttsReady) {
+                            tts?.speak(
+                                translated,
+                                TextToSpeech.QUEUE_FLUSH,
+                                null,
+                                "royal-auto"
+                            )
+                        }
+                    }
+                    ?.addOnFailureListener { error ->
+                        status = "Translation failed: ${error.localizedMessage}"
+                    }
+            }
+            ?.addOnFailureListener { error ->
+                status = "Model download failed: ${error.localizedMessage}"
+            }
+    }
+
+    private fun stopListening() {
+        speechRecognizer?.stopListening()
+        listening = false
+        status = "Stopped."
+    }
+
+    override fun onDestroy() {
+        speechRecognizer?.destroy()
+        translator?.close()2
+        tts?.stop()
+        tts?.shutdown()
+        super.onDestroy()
+    }
+}
