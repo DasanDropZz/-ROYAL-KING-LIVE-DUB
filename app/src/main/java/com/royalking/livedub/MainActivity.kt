@@ -1,3 +1,4 @@
+
 package com.royalking.livedub
 
 import android.Manifest
@@ -36,6 +37,7 @@ private data class SourceLanguage(
 )
 
 class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
+
     private val gold = Color(0xFFD4AF37)
     private val dark = Color(0xFF101010)
 
@@ -214,7 +216,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             }
 
                             Spacer(Modifier.height(8.dp))
-                            Text(status, color = Color.LightGray, fontSize = 13.sp)
+
+                            Text(
+                                status,
+                                color = Color.LightGray,
+                                fontSize = 13.sp
+                            )
                         }
                     }
 
@@ -296,7 +303,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 )
 
                 Spacer(Modifier.height(8.dp))
-                Text(body, color = Color.White, fontSize = 16.sp)
+
+                Text(
+                    body,
+                    color = Color.White,
+                    fontSize = 16.sp
+                )
             }
         }
     }
@@ -311,6 +323,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
         speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).also {
             it.setRecognitionListener(object : RecognitionListener {
+
                 override fun onReadyForSpeech(params: Bundle?) {
                     status = "Listening… speak now."
                 }
@@ -320,6 +333,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
 
                 override fun onRmsChanged(rmsdB: Float) {}
+
                 override fun onBufferReceived(buffer: ByteArray?) {}
 
                 override fun onEndOfSpeech() {
@@ -373,10 +387,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
             )
+
             putExtra(
                 RecognizerIntent.EXTRA_LANGUAGE,
                 selectedLanguage.speechTag
             )
+
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }
@@ -431,7 +447,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     override fun onDestroy() {
         speechRecognizer?.destroy()
-        translator?.close()2
+        translator?.close()
         tts?.stop()
         tts?.shutdown()
         super.onDestroy()
