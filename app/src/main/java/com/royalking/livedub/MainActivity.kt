@@ -2,8 +2,11 @@
 package com.royalking.livedub
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -12,7 +15,6 @@ import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -29,9 +31,6 @@ import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
 import java.util.Locale
-import android.content.Context
-import android.media.projection.MediaProjectionManager
-import android.os.Build
 
 private data class SourceLanguage(
     val label: String,
@@ -48,28 +47,16 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var translator: Translator? = null
+
+    private var selectedLanguage by mutableStateOf(
+        SourceLanguage("English", "en-IN", "en")
+    )
+
+    private var listening by mutableStateOf(false)
     private var screenCaptureStarted by mutableStateOf(false)
-
-private val screenCaptureLauncher =
-    registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == RESULT_OK && result.data != null) {
-            val serviceIntent = Intent(this, LiveDubService::class.java).apply {
-                putExtra(LiveDubService.EXTRA_RESULT_CODE, result.resultCode)
-                putExtra(LiveDubService.EXTRA_RESULT_DATA, result.data)
-            }
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(serviceIntent)
-            } else {
-                startService(serviceIntent)
-            }
-
-            screenCaptureStarted = true
-            status = "Screen audio capture started."
-        } else {
-            status = "Screen capture cancelled."
-        }
-    }
+    private var status by mutableStateOf("Ready. Choose a language.")
+    private var sourceText by mutableStateOf("")
+    private var tamilText by mutableStateOf("")
 
     private val languages = listOf(
         SourceLanguage("English", "en-IN", "en"),
@@ -86,31 +73,99 @@ private val screenCaptureLauncher =
         SourceLanguage("Chinese", "zh-CN", "zh")
     )
 
-    private var selectedLanguage by mutableStateOf(languages.first())
-    private var listening by mutableStateOf(false)
-    private var status by mutableStateOf("Ready. Choose a language and tap Start.")
-    private var sourceText by mutableStateOf("")
-    private var tamilText by mutableStateOf("")
-
     private val permissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        registerForActivityResult(
+            ActivityResultContracts.RequestPermission()
+        ) { granted ->
             if (granted) startListeningNow()
             else status = "Microphone permission is required."
         }
 
+    private val notificationPermissionLauncher =
+        registerForActivityResult(
+            ActivityResultContracts.RequestPermission()
+        ) { granted ->
+            status = if (granted) {
+                "Notification permission granted."
+            } else {
+                "Notification permission denied."
+            }
+        }
+
+    private val screenCaptureLauncher =
+        registerForActivityResult(
+            ActivityResultContracts.StartActivityForResult()
+        ) { result ->
+
+            if (result.resultCode == RESULT_OK && result.data != null) {
+
+                val serviceIntent = Intent(
+                    this,
+                    LiveDubService::class.java
+                ).apply {
+                    putExtra(
+                        LiveDubService.EXTRA_RESULT_CODE,
+                        result.resultCode
+                    )
+                    putExtra(
+                        LiveDubService.EXTRA_RESULT_DATA,
+                        result.data
+                    )
+                }
+
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        startForegroundService(serviceIntent)
+                    } else {
+                        startService(serviceIntent)
+                    }
+
+                    screenCaptureStarted = true
+                    status = "Screen audio capture requested."
+
+                } catch (e: Exception) {
+                    screenCaptureStarted = false
+                    status = "Service error: ${e.localizedMessage}"
+                }
+
+            } else {
+                status = "Screen capture permission cancelled."
+            }
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
         tts = TextToSpeech(this, this)
-        setContent { RoyalKingScreen() }
+
+        if (
+            Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(
+                Manifest.permission.POST_NOTIFICATIONS
+            )
+        }
+
+        setContent {
+            RoyalKingScreen()
+        }
     }
 
     override fun onInit(statusCode: Int) {
         ttsReady = statusCode == TextToSpeech.SUCCESS
-        if (ttsReady) tts?.language = Locale("ta", "IN")
+
+        if (ttsReady) {
+            tts?.language = Locale("ta", "IN")
+        }
     }
 
     @Composable
     private fun RoyalKingScreen() {
+
         var expanded by remember { mutableStateOf(false) }
 
         MaterialTheme(
@@ -133,6 +188,7 @@ private val screenCaptureLauncher =
                         .padding(20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+
                     Spacer(Modifier.height(24.dp))
 
                     Text("♛", color = gold, fontSize = 48.sp)
@@ -171,6 +227,7 @@ private val screenCaptureLauncher =
                                 .fillMaxWidth()
                                 .padding(16.dp)
                         ) {
+
                             Text(
                                 "SOURCE LANGUAGE",
                                 color = gold,
@@ -192,11 +249,15 @@ private val screenCaptureLauncher =
 
                                 DropdownMenu(
                                     expanded = expanded,
-                                    onDismissRequest = { expanded = false }
+                                    onDismissRequest = {
+                                        expanded = false
+                                    }
                                 ) {
                                     languages.forEach { language ->
                                         DropdownMenuItem(
-                                            text = { Text(language.label) },
+                                            text = {
+                                                Text(language.label)
+                                            },
                                             onClick = {
                                                 selectedLanguage = language
                                                 expanded = false
@@ -240,6 +301,32 @@ private val screenCaptureLauncher =
                                 )
                             }
 
+                            Spacer(Modifier.height(12.dp))
+
+                            Button(
+                                onClick = {
+                                    if (screenCaptureStarted) {
+                                        stopScreenCapture()
+                                    } else {
+                                        requestScreenCapture()
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF333333),
+                                    contentColor = gold
+                                )
+                            ) {
+                                Text(
+                                    if (screenCaptureStarted) {
+                                        "STOP SCREEN SHARE"
+                                    } else {
+                                        "START SCREEN SHARE"
+                                    },
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
                             Spacer(Modifier.height(8.dp))
 
                             Text(
@@ -247,28 +334,6 @@ private val screenCaptureLauncher =
                                 color = Color.LightGray,
                                 fontSize = 13.sp
                             )
-                            Spacer(Modifier.height(12.dp))
-
-Button(
-    onClick = {
-        if (screenCaptureStarted) {
-            stopScreenCapture()
-        } else {
-            requestScreenCapture()
-        }
-    },
-    modifier = Modifier.fillMaxWidth(),
-    colors = ButtonDefaults.buttonColors(
-        containerColor = Color(0xFF333333),
-        contentColor = gold
-    )
-) {
-    Text(
-        if (screenCaptureStarted) "STOP SCREEN SHARE"
-        else "START SCREEN SHARE",
-        fontWeight = FontWeight.Bold
-    )
-}
                         }
                     }
 
@@ -277,7 +342,7 @@ Button(
                     OutputCard(
                         "ORIGINAL SPEECH",
                         sourceText.ifBlank {
-                            "Your recognized speech will appear here."
+                            "Recognized speech will appear here."
                         }
                     )
 
@@ -315,13 +380,13 @@ Button(
                     Spacer(Modifier.height(20.dp))
 
                     Text(
-                        "MVP BUILD • Microphone translation only",
+                        "ROYAL KING • LIVE AUDIO CAPTURE TEST",
                         color = Color.Gray,
                         fontSize = 11.sp
                     )
 
                     Text(
-                        "Playback capture and video-file dubbing are not included yet.",
+                        "Automatic video dubbing integration is pending.",
                         color = Color.Gray,
                         fontSize = 11.sp
                     )
@@ -359,87 +424,103 @@ Button(
             }
         }
     }
-private fun requestScreenCapture() {
-    val manager = getSystemService(
-        Context.MEDIA_PROJECTION_SERVICE
-    ) as MediaProjectionManager
 
-    screenCaptureLauncher.launch(
-        manager.createScreenCaptureIntent()
-    )
-}
+    private fun requestScreenCapture() {
+        val manager = getSystemService(
+            Context.MEDIA_PROJECTION_SERVICE
+        ) as MediaProjectionManager
 
-private fun stopScreenCapture() {
-    stopService(Intent(this, LiveDubService::class.java))
-    screenCaptureStarted = false
-    status = "Screen capture stopped."
-}
+        screenCaptureLauncher.launch(
+            manager.createScreenCaptureIntent()
+        )
+    }
+
+    private fun stopScreenCapture() {
+        stopService(
+            Intent(this, LiveDubService::class.java)
+        )
+
+        screenCaptureStarted = false
+        status = "Screen capture stopped."
+    }
+
     private fun startListeningNow() {
+
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            status = "Speech recognition is not available on this device."
+            status = "Speech recognition is unavailable."
             return
         }
 
         speechRecognizer?.destroy()
 
-        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).also {
-            it.setRecognitionListener(object : RecognitionListener {
+        speechRecognizer = SpeechRecognizer
+            .createSpeechRecognizer(this)
+            .also { recognizer ->
 
-                override fun onReadyForSpeech(params: Bundle?) {
-                    status = "Listening… speak now."
-                }
+                recognizer.setRecognitionListener(
+                    object : RecognitionListener {
 
-                override fun onBeginningOfSpeech() {
-                    listening = true
-                }
+                        override fun onReadyForSpeech(params: Bundle?) {
+                            status = "Listening... speak now."
+                        }
 
-                override fun onRmsChanged(rmsdB: Float) {}
+                        override fun onBeginningOfSpeech() {
+                            listening = true
+                        }
 
-                override fun onBufferReceived(buffer: ByteArray?) {}
+                        override fun onRmsChanged(rmsdB: Float) {}
 
-                override fun onEndOfSpeech() {
-                    listening = false
-                    status = "Processing speech…"
-                }
+                        override fun onBufferReceived(buffer: ByteArray?) {}
 
-                override fun onError(error: Int) {
-                    listening = false
-                    status = "Speech recognition error $error. Tap Start again."
-                }
+                        override fun onEndOfSpeech() {
+                            listening = false
+                            status = "Processing speech..."
+                        }
 
-                override fun onResults(results: Bundle?) {
-                    listening = false
+                        override fun onError(error: Int) {
+                            listening = false
+                            status = "Speech error $error. Try again."
+                        }
 
-                    val text = results
-                        ?.getStringArrayList(
-                            SpeechRecognizer.RESULTS_RECOGNITION
-                        )
-                        ?.firstOrNull()
-                        .orEmpty()
+                        override fun onResults(results: Bundle?) {
+                            listening = false
 
-                    if (text.isNotBlank()) {
-                        sourceText = text
-                        translateToTamil(text)
-                    } else {
-                        status = "No speech detected. Please try again."
+                            val text = results
+                                ?.getStringArrayList(
+                                    SpeechRecognizer.RESULTS_RECOGNITION
+                                )
+                                ?.firstOrNull()
+                                .orEmpty()
+
+                            if (text.isNotBlank()) {
+                                sourceText = text
+                                translateToTamil(text)
+                            } else {
+                                status = "No speech detected."
+                            }
+                        }
+
+                        override fun onPartialResults(
+                            partialResults: Bundle?
+                        ) {
+                            val partial = partialResults
+                                ?.getStringArrayList(
+                                    SpeechRecognizer.RESULTS_RECOGNITION
+                                )
+                                ?.firstOrNull()
+
+                            if (!partial.isNullOrBlank()) {
+                                sourceText = partial
+                            }
+                        }
+
+                        override fun onEvent(
+                            eventType: Int,
+                            params: Bundle?
+                        ) {}
                     }
-                }
-
-                override fun onPartialResults(partialResults: Bundle?) {
-                    val partial = partialResults
-                        ?.getStringArrayList(
-                            SpeechRecognizer.RESULTS_RECOGNITION
-                        )
-                        ?.firstOrNull()
-
-                    if (!partial.isNullOrBlank()) {
-                        sourceText = partial
-                    }
-                }
-
-                override fun onEvent(eventType: Int, params: Bundle?) {}
-            })
-        }
+                )
+            }
 
         val intent = Intent(
             RecognizerIntent.ACTION_RECOGNIZE_SPEECH
@@ -448,23 +529,29 @@ private fun stopScreenCapture() {
                 RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
             )
-
             putExtra(
                 RecognizerIntent.EXTRA_LANGUAGE,
                 selectedLanguage.speechTag
             )
-
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            putExtra(
+                RecognizerIntent.EXTRA_PARTIAL_RESULTS,
+                true
+            )
+            putExtra(
+                RecognizerIntent.EXTRA_MAX_RESULTS,
+                1
+            )
         }
 
         listening = true
-        status = "Starting microphone…"
+        status = "Starting microphone..."
+
         speechRecognizer?.startListening(intent)
     }
 
     private fun translateToTamil(text: String) {
-        status = "Downloading language model if needed…"
+
+        status = "Downloading language model if needed..."
 
         translator?.close()
 
@@ -477,8 +564,10 @@ private fun stopScreenCapture() {
 
         translator?.downloadModelIfNeeded()
             ?.addOnSuccessListener {
+
                 translator?.translate(text)
                     ?.addOnSuccessListener { translated ->
+
                         tamilText = translated
                         status = "Tamil translation ready."
 
