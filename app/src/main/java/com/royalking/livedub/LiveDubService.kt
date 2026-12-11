@@ -13,7 +13,6 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
-import android.media.projection.MediaProjection
 import android.media.projection.MediaProjection.Callback
 import android.os.Build
 import android.os.IBinder
