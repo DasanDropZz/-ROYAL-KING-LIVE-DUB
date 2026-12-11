@@ -29,6 +29,9 @@ import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
 import java.util.Locale
+import android.content.Context
+import android.media.projection.MediaProjectionManager
+import android.os.Build
 
 private data class SourceLanguage(
     val label: String,
@@ -45,6 +48,28 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var translator: Translator? = null
+    private var screenCaptureStarted by mutableStateOf(false)
+
+private val screenCaptureLauncher =
+    registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == RESULT_OK && result.data != null) {
+            val serviceIntent = Intent(this, LiveDubService::class.java).apply {
+                putExtra(LiveDubService.EXTRA_RESULT_CODE, result.resultCode)
+                putExtra(LiveDubService.EXTRA_RESULT_DATA, result.data)
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(serviceIntent)
+            } else {
+                startService(serviceIntent)
+            }
+
+            screenCaptureStarted = true
+            status = "Screen audio capture started."
+        } else {
+            status = "Screen capture cancelled."
+        }
+    }
 
     private val languages = listOf(
         SourceLanguage("English", "en-IN", "en"),
@@ -222,6 +247,28 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 color = Color.LightGray,
                                 fontSize = 13.sp
                             )
+                            Spacer(Modifier.height(12.dp))
+
+Button(
+    onClick = {
+        if (screenCaptureStarted) {
+            stopScreenCapture()
+        } else {
+            requestScreenCapture()
+        }
+    },
+    modifier = Modifier.fillMaxWidth(),
+    colors = ButtonDefaults.buttonColors(
+        containerColor = Color(0xFF333333),
+        contentColor = gold
+    )
+) {
+    Text(
+        if (screenCaptureStarted) "STOP SCREEN SHARE"
+        else "START SCREEN SHARE",
+        fontWeight = FontWeight.Bold
+    )
+}
                         }
                     }
 
@@ -312,7 +359,21 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
         }
     }
+private fun requestScreenCapture() {
+    val manager = getSystemService(
+        Context.MEDIA_PROJECTION_SERVICE
+    ) as MediaProjectionManager
 
+    screenCaptureLauncher.launch(
+        manager.createScreenCaptureIntent()
+    )
+}
+
+private fun stopScreenCapture() {
+    stopService(Intent(this, LiveDubService::class.java))
+    screenCaptureStarted = false
+    status = "Screen capture stopped."
+}
     private fun startListeningNow() {
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             status = "Speech recognition is not available on this device."
