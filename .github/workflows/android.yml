@@ -1,3 +1,4 @@
+
 name: ROYAL KING LIVE DUB APK
 
 on:
@@ -14,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout source
+      - name: Checkout
         uses: actions/checkout@v4
 
       - name: Setup Java
@@ -28,6 +29,13 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Download Sherpa ONNX AAR
+        run: |
+          mkdir -p app/libs
+          curl -fL \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar \
+            -o app/libs/sherpa-onnx-2.0.4.aar
+
       - name: Build APK
         run: gradle assembleDebug
 
@@ -36,3 +44,4 @@ jobs:
         with:
           name: ROYAL-KING-LIVE-DUB-APK
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
