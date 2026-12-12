@@ -38,8 +38,9 @@ class SpeakerDiarizer(context: Context) {
                 provider = "cpu"
             ),
             clustering = FastClusteringConfig(
-                numClusters = 4,
-                threshold = 0.5f
+                numClusters = -1,
+                threshold = 0.5f,
+                computeConfidence = true
             ),
             minDurationOn = 0.2f,
             minDurationOff = 0.5f
@@ -49,6 +50,10 @@ class SpeakerDiarizer(context: Context) {
             assetManager = context.assets,
             config = config
         )
+    }
+
+    fun sampleRate(): Int {
+        return diarizer.sampleRate()
     }
 
     fun detect(samples: FloatArray): List<SpeakerSegment> {
