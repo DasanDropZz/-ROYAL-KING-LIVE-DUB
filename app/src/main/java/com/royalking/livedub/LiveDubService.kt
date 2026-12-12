@@ -31,6 +31,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.ZipInputStream
 
 class LiveDubService : Service(), TextToSpeech.OnInitListener {
@@ -48,7 +49,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
 
         private const val PARTIAL_STABLE_MS = 1200L
         private const val DUPLICATE_WINDOW_MS = 10000L
-        private const val MAX_PENDING_TTS = 3
+        private const val MAX_PENDING_TTS = 2
     }
 
     private var projection: MediaProjection? = null
@@ -70,7 +71,9 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
     private var translatorReady = false
 
     private val pendingTts = AtomicInteger(0)
+    private val sessionGeneration = AtomicLong(0)
     private val duplicateLock = Any()
+    private val ttsLock = Any()
 
     private var lastSpokenText = ""
     private var lastSpokenTime = 0L
@@ -87,11 +90,13 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
         if (status == TextToSpeech.SUCCESS) {
             val result = tts?.setLanguage(Locale("ta", "IN"))
 
-            ttsReady = result != TextToSpeech.LANG_MISSING_DATA &&
-                    result != TextToSpeech.LANG_NOT_SUPPORTED
+            ttsReady =
+                result != TextToSpeech.LANG_MISSING_DATA &&
+                result != TextToSpeech.LANG_NOT_SUPPORTED
 
             tts?.setOnUtteranceProgressListener(
                 object : UtteranceProgressListener() {
+
                     override fun onStart(utteranceId: String?) {
                     }
 
@@ -115,6 +120,13 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
                         pendingTts.updateAndGet {
                             (it - 1).coerceAtLeast(0)
                         }
+                    }
+
+                    override fun onStop(
+                        utteranceId: String?,
+                        interrupted: Boolean
+                    ) {
+                        pendingTts.set(0)
                     }
                 }
             )
@@ -150,7 +162,8 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
             return START_NOT_STICKY
         }
 
-        val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
+        val resultCode =
+            intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
 
         val resultData: Intent? =
             if (Build.VERSION.SDK_INT >= 33) {
@@ -174,11 +187,15 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
                 Context.MEDIA_PROJECTION_SERVICE
             ) as MediaProjectionManager
 
-            projection = manager.getMediaProjection(resultCode, resultData)
+            projection = manager.getMediaProjection(
+                resultCode,
+                resultData
+            )
 
             projection?.registerCallback(
                 object : MediaProjection.Callback() {
                     override fun onStop() {
+                        Log.d(TAG, "Media projection stopped")
                         stopCapture()
                         stopSelf()
                     }
@@ -246,8 +263,8 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
     private fun downloadAndExtractModel(destination: File) {
         val zipFile = File(filesDir, "vosk-en-model.zip")
 
-        val connection = URL(MODEL_URL).openConnection()
-                as HttpURLConnection
+        val connection =
+            URL(MODEL_URL).openConnection() as HttpURLConnection
 
         connection.connectTimeout = 30000
         connection.readTimeout = 60000
@@ -346,7 +363,9 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
             throw IllegalStateException("Audio capture initialization failed")
         }
 
+        sessionGeneration.incrementAndGet()
         capturing = true
+
         audioRecord?.startRecording()
 
         updateNotification("Listening for English speech...")
@@ -368,6 +387,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
                 ) ?: 0
 
                 if (count <= 0) continue
+                if (!capturing) break
 
                 try {
                     val currentRecognizer = recognizer ?: continue
@@ -376,6 +396,8 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
                         buffer,
                         count
                     )
+
+                    if (!capturing) break
 
                     if (completed) {
                         val finalText = JSONObject(
@@ -441,7 +463,8 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
                                 .split(Regex("\\s+"))
                                 .count { it.isNotBlank() }
 
-                            if (elapsed >= PARTIAL_STABLE_MS &&
+                            if (
+                                elapsed >= PARTIAL_STABLE_MS &&
                                 wordCount >= 4 &&
                                 partialText != lastSpokenPartial
                             ) {
@@ -452,7 +475,9 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
                     }
 
                 } catch (e: Exception) {
-                    Log.e(TAG, "Speech recognition error", e)
+                    if (capturing) {
+                        Log.e(TAG, "Speech recognition error", e)
+                    }
                 }
             }
         }.apply {
@@ -461,9 +486,12 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun translateAndSpeak(text: String) {
-        val cleanText = text.trim()
+        if (!capturing) return
 
+        val cleanText = text.trim()
         if (cleanText.length < 4) return
+
+        val requestGeneration = sessionGeneration.get()
 
         val now = System.currentTimeMillis()
         val normalized = cleanText.lowercase()
@@ -471,7 +499,8 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
             .trim()
 
         synchronized(duplicateLock) {
-            if (normalized == lastSpokenText &&
+            if (
+                normalized == lastSpokenText &&
                 now - lastSpokenTime < DUPLICATE_WINDOW_MS
             ) {
                 return
@@ -490,9 +519,26 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
 
         currentTranslator.translate(cleanText)
             .addOnSuccessListener { translated ->
-                if (translated.isNotBlank() && ttsReady) {
-                    if (pendingTts.get() >= MAX_PENDING_TTS) {
-                        Log.d(TAG, "TTS queue limit reached")
+
+                if (!capturing) return@addOnSuccessListener
+
+                if (requestGeneration != sessionGeneration.get()) {
+                    return@addOnSuccessListener
+                }
+
+                if (translated.isBlank() || !ttsReady) {
+                    return@addOnSuccessListener
+                }
+
+                if (pendingTts.get() >= MAX_PENDING_TTS) {
+                    Log.d(TAG, "TTS queue limit reached")
+                    return@addOnSuccessListener
+                }
+
+                synchronized(ttsLock) {
+                    if (!capturing) return@addOnSuccessListener
+
+                    if (requestGeneration != sessionGeneration.get()) {
                         return@addOnSuccessListener
                     }
 
@@ -516,7 +562,9 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
                 }
             }
             ?.addOnFailureListener {
-                Log.e(TAG, "Tamil translation failed", it)
+                if (capturing) {
+                    Log.e(TAG, "Tamil translation failed", it)
+                }
             }
     }
 
@@ -558,20 +606,41 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun stopCapture() {
+        // Invalidate all pending translation results first.
+        sessionGeneration.incrementAndGet()
+
         capturing = false
+
+        // Clear current and queued Tamil speech immediately.
+        synchronized(ttsLock) {
+            try {
+                tts?.stop()
+            } catch (e: Exception) {
+                Log.e(TAG, "TTS stop failed", e)
+            }
+
+            pendingTts.set(0)
+        }
 
         try {
             audioRecord?.stop()
         } catch (_: Exception) {
         }
 
-        try {
-            captureThread?.join(500)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
+        val thread = captureThread
+        if (thread != null && thread !== Thread.currentThread()) {
+            try {
+                thread.join(700)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
         }
 
-        audioRecord?.release()
+        try {
+            audioRecord?.release()
+        } catch (_: Exception) {
+        }
+
         audioRecord = null
         captureThread = null
 
@@ -591,23 +660,47 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
     }
 
     override fun onDestroy() {
+        Log.d(TAG, "Service destroyed")
+
+        // This prevents delayed ML Kit callbacks from speaking.
         stopCapture()
 
+        val oldProjection = projection
+        projection = null
+
         try {
-            projection?.stop()
+            oldProjection?.stop()
+        } catch (e: Exception) {
+            Log.e(TAG, "Projection stop failed", e)
+        }
+
+        try {
+            translator?.close()
         } catch (_: Exception) {
         }
 
-        projection = null
-
-        translator?.close()
         translator = null
         translatorReady = false
 
-        tts?.stop()
-        tts?.shutdown()
-        tts = null
-        ttsReady = false
+        synchronized(ttsLock) {
+            try {
+                tts?.stop()
+                tts?.shutdown()
+            } catch (e: Exception) {
+                Log.e(TAG, "TTS shutdown failed", e)
+            }
+
+            tts = null
+            ttsReady = false
+            pendingTts.set(0)
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } else {
+            @Suppress("DEPRECATION")
+            stopForeground(true)
+        }
 
         super.onDestroy()
     }
