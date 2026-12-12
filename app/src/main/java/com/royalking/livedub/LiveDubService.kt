@@ -47,7 +47,6 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
         private const val MODEL_URL =
             "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"
 
-        private const val PARTIAL_STABLE_MS = 1200L
         private const val DUPLICATE_WINDOW_MS = 10000L
         private const val MAX_PENDING_TTS = 2
     }
@@ -77,6 +76,8 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
 
     private var lastSpokenText = ""
     private var lastSpokenTime = 0L
+    private var lastAcceptedWords = emptyList<String>()
+    private var lastAcceptedTime = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -363,21 +364,19 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
             throw IllegalStateException("Audio capture initialization failed")
         }
 
+        synchronized(duplicateLock) {
+            lastAcceptedWords = emptyList()
+            lastAcceptedTime = 0L
+        }
+
         sessionGeneration.incrementAndGet()
         capturing = true
-
         audioRecord?.startRecording()
-
-        updateNotification("Listening for English speech...")
+        updateNotification("Listening for complete English sentences...")
 
         captureThread = Thread {
             Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
-
             val buffer = ShortArray(bufferSize)
-
-            var stablePartial = ""
-            var stableSince = 0L
-            var lastSpokenPartial = ""
 
             while (capturing) {
                 val count = audioRecord?.read(
@@ -391,7 +390,6 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
 
                 try {
                     val currentRecognizer = recognizer ?: continue
-
                     val completed = currentRecognizer.acceptWaveForm(
                         buffer,
                         count
@@ -399,79 +397,124 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
 
                     if (!capturing) break
 
-                    if (completed) {
-                        val finalText = JSONObject(
-                            currentRecognizer.result ?: "{}"
-                        ).optString("text").trim()
+                    // Ignore partial results to prevent repeated or invented speech.
+                    if (!completed) continue
 
-                        if (finalText.isNotBlank()) {
-                            val finalWords = finalText
-                                .lowercase()
-                                .replace(Regex("[^a-z0-9 ]"), "")
-                                .trim()
-                                .split(Regex("\\s+"))
+                    val resultObject = JSONObject(
+                        currentRecognizer.result ?: "{}"
+                    )
+                    val finalText = resultObject
+                        .optString("text")
+                        .trim()
 
-                            val partialWords = lastSpokenPartial
-                                .lowercase()
-                                .replace(Regex("[^a-z0-9 ]"), "")
-                                .trim()
-                                .split(Regex("\\s+"))
-                                .filter { it.isNotBlank() }
+                    if (finalText.isBlank()) continue
 
-                            val partialIsPrefix =
-                                partialWords.isNotEmpty() &&
-                                finalWords.size >= partialWords.size &&
-                                finalWords.take(partialWords.size) == partialWords
+                    val words = finalText
+                        .lowercase()
+                        .replace(Regex("[^a-z0-9 ]"), " ")
+                        .trim()
+                        .split(Regex("\\s+"))
+                        .filter { it.isNotBlank() }
 
-                            if (partialIsPrefix) {
-                                val remaining = finalText
-                                    .split(Regex("\\s+"))
-                                    .drop(partialWords.size)
-                                    .joinToString(" ")
+                    if (words.size !in 2..28) {
+                        Log.d(TAG, "Rejected short/long recognition: $finalText")
+                        continue
+                    }
 
-                                if (remaining.isNotBlank()) {
-                                    translateAndSpeak(remaining)
-                                }
-                            } else {
-                                translateAndSpeak(finalText)
+                    val repeatedTokens = words
+                        .groupingBy { it }
+                        .eachCount()
+                        .count { it.value >= 3 }
+
+                    if (repeatedTokens > 1) {
+                        Log.d(TAG, "Rejected repeated-word noise: $finalText")
+                        continue
+                    }
+
+                    val resultWords = resultObject.optJSONArray("result")
+                    var confidenceTotal = 0.0
+                    var confidenceCount = 0
+
+                    if (resultWords != null) {
+                        for (i in 0 until resultWords.length()) {
+                            val item = resultWords.optJSONObject(i) ?: continue
+                            if (item.has("conf")) {
+                                confidenceTotal += item.optDouble("conf", 0.0)
+                                confidenceCount++
                             }
                         }
+                    }
 
-                        stablePartial = ""
-                        stableSince = 0L
-                        lastSpokenPartial = ""
+                    if (confidenceCount > 0) {
+                        val averageConfidence =
+                            confidenceTotal / confidenceCount
 
-                    } else {
-                        val partialText = JSONObject(
-                            currentRecognizer.partialResult ?: "{}"
-                        ).optString("partial").trim()
-
-                        if (partialText.isBlank()) {
-                            stablePartial = ""
-                            stableSince = 0L
+                        if (averageConfidence < 0.50) {
+                            Log.d(
+                                TAG,
+                                "Rejected low-confidence speech ($averageConfidence): $finalText"
+                            )
                             continue
                         }
+                    }
 
-                        if (partialText != stablePartial) {
-                            stablePartial = partialText
-                            stableSince = System.currentTimeMillis()
-                        } else {
-                            val elapsed =
-                                System.currentTimeMillis() - stableSince
+                    val now = System.currentTimeMillis()
+                    var newWords = words
 
-                            val wordCount = partialText
-                                .split(Regex("\\s+"))
-                                .count { it.isNotBlank() }
+                    synchronized(duplicateLock) {
+                        val previous = lastAcceptedWords
 
+                        if (
+                            previous.isNotEmpty() &&
+                            now - lastAcceptedTime < 20000L
+                        ) {
                             if (
-                                elapsed >= PARTIAL_STABLE_MS &&
-                                wordCount >= 4 &&
-                                partialText != lastSpokenPartial
+                                words == previous ||
+                                (
+                                    words.size > previous.size &&
+                                    words.take(previous.size) == previous
+                                )
                             ) {
-                                translateAndSpeak(partialText)
-                                lastSpokenPartial = partialText
+                                newWords = emptyList()
+                            } else {
+                                val maxOverlap =
+                                    minOf(previous.size, words.size, 8)
+                                var overlap = 0
+
+                                for (size in maxOverlap downTo 2) {
+                                    if (
+                                        previous.takeLast(size) ==
+                                        words.take(size)
+                                    ) {
+                                        overlap = size
+                                        break
+                                    }
+                                }
+
+                                if (overlap > 0) {
+                                    newWords = words.drop(overlap)
+                                }
                             }
                         }
+
+                        if (newWords.size >= 2) {
+                            lastAcceptedWords = newWords
+                            lastAcceptedTime = now
+                        }
+                    }
+
+                    if (newWords.size >= 2) {
+                        val speechToTranslate =
+                            if (newWords.size == words.size) {
+                                finalText
+                            } else {
+                                newWords.joinToString(" ")
+                            }
+
+                        Log.d(TAG, "Accepted final speech: $speechToTranslate")
+                        translateAndSpeak(speechToTranslate)
+                    } else {
+                        Log.d(TAG, "Dropped duplicate/overlap: $finalText")
                     }
 
                 } catch (e: Exception) {
@@ -481,6 +524,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
                 }
             }
         }.apply {
+            name = "RoyalKingAudioCapture"
             start()
         }
     }
