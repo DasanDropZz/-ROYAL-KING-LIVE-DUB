@@ -16,8 +16,9 @@ import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
 import android.os.Process
-import android.util.Log
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.util.Log
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
@@ -29,6 +30,7 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipInputStream
 
 class LiveDubService : Service(), TextToSpeech.OnInitListener {
@@ -43,6 +45,10 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
 
         private const val MODEL_URL =
             "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"
+
+        private const val PARTIAL_STABLE_MS = 1200L
+        private const val DUPLICATE_WINDOW_MS = 10000L
+        private const val MAX_PENDING_TTS = 3
     }
 
     private var projection: MediaProjection? = null
@@ -60,6 +66,15 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
     @Volatile
     private var ttsReady = false
 
+    @Volatile
+    private var translatorReady = false
+
+    private val pendingTts = AtomicInteger(0)
+    private val duplicateLock = Any()
+
+    private var lastSpokenText = ""
+    private var lastSpokenTime = 0L
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -71,8 +86,38 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             val result = tts?.setLanguage(Locale("ta", "IN"))
+
             ttsReady = result != TextToSpeech.LANG_MISSING_DATA &&
                     result != TextToSpeech.LANG_NOT_SUPPORTED
+
+            tts?.setOnUtteranceProgressListener(
+                object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {
+                    }
+
+                    override fun onDone(utteranceId: String?) {
+                        pendingTts.updateAndGet {
+                            (it - 1).coerceAtLeast(0)
+                        }
+                    }
+
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) {
+                        pendingTts.updateAndGet {
+                            (it - 1).coerceAtLeast(0)
+                        }
+                    }
+
+                    override fun onError(
+                        utteranceId: String?,
+                        errorCode: Int
+                    ) {
+                        pendingTts.updateAndGet {
+                            (it - 1).coerceAtLeast(0)
+                        }
+                    }
+                }
+            )
         }
     }
 
@@ -186,7 +231,12 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
         )
 
         translator?.downloadModelIfNeeded()
+            ?.addOnSuccessListener {
+                translatorReady = true
+                Log.d(TAG, "Tamil translation model ready")
+            }
             ?.addOnFailureListener {
+                translatorReady = false
                 Log.e(TAG, "Tamil translation model download failed", it)
             }
 
@@ -195,6 +245,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
 
     private fun downloadAndExtractModel(destination: File) {
         val zipFile = File(filesDir, "vosk-en-model.zip")
+
         val connection = URL(MODEL_URL).openConnection()
                 as HttpURLConnection
 
@@ -219,6 +270,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
         if (destination.exists()) {
             destination.deleteRecursively()
         }
+
         destination.mkdirs()
 
         ZipInputStream(zipFile.inputStream().buffered()).use { zip ->
@@ -242,6 +294,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
                         outputFile.mkdirs()
                     } else {
                         outputFile.parentFile?.mkdirs()
+
                         FileOutputStream(outputFile).use { output ->
                             zip.copyTo(output)
                         }
@@ -296,12 +349,16 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
         capturing = true
         audioRecord?.startRecording()
 
-        updateNotification("Listening to supported screen audio")
+        updateNotification("Listening for English speech...")
 
         captureThread = Thread {
             Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
 
             val buffer = ShortArray(bufferSize)
+
+            var stablePartial = ""
+            var stableSince = 0L
+            var lastSpokenPartial = ""
 
             while (capturing) {
                 val count = audioRecord?.read(
@@ -310,25 +367,92 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
                     buffer.size
                 ) ?: 0
 
-                if (count > 0) {
-                    try {
-                        val completed = recognizer?.acceptWaveForm(
-                            buffer,
-                            count
-                        ) ?: false
+                if (count <= 0) continue
 
-                        if (completed) {
-                            val result = recognizer?.result
-                            val spokenText = JSONObject(result ?: "{}")
-                                .optString("text")
+                try {
+                    val currentRecognizer = recognizer ?: continue
 
-                            if (spokenText.isNotBlank()) {
-                                translateAndSpeak(spokenText)
+                    val completed = currentRecognizer.acceptWaveForm(
+                        buffer,
+                        count
+                    )
+
+                    if (completed) {
+                        val finalText = JSONObject(
+                            currentRecognizer.result ?: "{}"
+                        ).optString("text").trim()
+
+                        if (finalText.isNotBlank()) {
+                            val finalWords = finalText
+                                .lowercase()
+                                .replace(Regex("[^a-z0-9 ]"), "")
+                                .trim()
+                                .split(Regex("\\s+"))
+
+                            val partialWords = lastSpokenPartial
+                                .lowercase()
+                                .replace(Regex("[^a-z0-9 ]"), "")
+                                .trim()
+                                .split(Regex("\\s+"))
+                                .filter { it.isNotBlank() }
+
+                            val partialIsPrefix =
+                                partialWords.isNotEmpty() &&
+                                finalWords.size >= partialWords.size &&
+                                finalWords.take(partialWords.size) == partialWords
+
+                            if (partialIsPrefix) {
+                                val remaining = finalText
+                                    .split(Regex("\\s+"))
+                                    .drop(partialWords.size)
+                                    .joinToString(" ")
+
+                                if (remaining.isNotBlank()) {
+                                    translateAndSpeak(remaining)
+                                }
+                            } else {
+                                translateAndSpeak(finalText)
                             }
                         }
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Speech recognition error", e)
+
+                        stablePartial = ""
+                        stableSince = 0L
+                        lastSpokenPartial = ""
+
+                    } else {
+                        val partialText = JSONObject(
+                            currentRecognizer.partialResult ?: "{}"
+                        ).optString("partial").trim()
+
+                        if (partialText.isBlank()) {
+                            stablePartial = ""
+                            stableSince = 0L
+                            continue
+                        }
+
+                        if (partialText != stablePartial) {
+                            stablePartial = partialText
+                            stableSince = System.currentTimeMillis()
+                        } else {
+                            val elapsed =
+                                System.currentTimeMillis() - stableSince
+
+                            val wordCount = partialText
+                                .split(Regex("\\s+"))
+                                .count { it.isNotBlank() }
+
+                            if (elapsed >= PARTIAL_STABLE_MS &&
+                                wordCount >= 4 &&
+                                partialText != lastSpokenPartial
+                            ) {
+                                translateAndSpeak(partialText)
+                                lastSpokenPartial = partialText
+                            }
+                        }
                     }
+
+                } catch (e: Exception) {
+                    Log.e(TAG, "Speech recognition error", e)
                 }
             }
         }.apply {
@@ -337,19 +461,57 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun translateAndSpeak(text: String) {
-        translator?.translate(text)
-            ?.addOnSuccessListener { translated ->
-                if (translated.isNotBlank()) {
-                    Log.d(TAG, "English: $text")
+        val cleanText = text.trim()
+
+        if (cleanText.length < 4) return
+
+        val now = System.currentTimeMillis()
+        val normalized = cleanText.lowercase()
+            .replace(Regex("[^a-z0-9 ]"), "")
+            .trim()
+
+        synchronized(duplicateLock) {
+            if (normalized == lastSpokenText &&
+                now - lastSpokenTime < DUPLICATE_WINDOW_MS
+            ) {
+                return
+            }
+
+            lastSpokenText = normalized
+            lastSpokenTime = now
+        }
+
+        val currentTranslator = translator ?: return
+
+        if (!translatorReady) {
+            Log.d(TAG, "Waiting for Tamil translation model")
+            return
+        }
+
+        currentTranslator.translate(cleanText)
+            .addOnSuccessListener { translated ->
+                if (translated.isNotBlank() && ttsReady) {
+                    if (pendingTts.get() >= MAX_PENDING_TTS) {
+                        Log.d(TAG, "TTS queue limit reached")
+                        return@addOnSuccessListener
+                    }
+
+                    Log.d(TAG, "English: $cleanText")
                     Log.d(TAG, "Tamil: $translated")
 
-                    if (ttsReady) {
-                        tts?.speak(
-                            translated,
-                            TextToSpeech.QUEUE_ADD,
-                            null,
-                            "royal-${System.currentTimeMillis()}"
-                        )
+                    pendingTts.incrementAndGet()
+
+                    val result = tts?.speak(
+                        translated,
+                        TextToSpeech.QUEUE_ADD,
+                        null,
+                        "royal-${System.currentTimeMillis()}"
+                    )
+
+                    if (result == TextToSpeech.ERROR) {
+                        pendingTts.updateAndGet {
+                            (it - 1).coerceAtLeast(0)
+                        }
                     }
                 }
             }
@@ -372,6 +534,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
             val manager = getSystemService(
                 NotificationManager::class.java
             )
+
             manager.notify(
                 NOTIFICATION_ID,
                 buildNotification(message)
@@ -416,12 +579,14 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
             recognizer?.close()
         } catch (_: Exception) {
         }
+
         recognizer = null
 
         try {
             model?.close()
         } catch (_: Exception) {
         }
+
         model = null
     }
 
@@ -432,14 +597,17 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
             projection?.stop()
         } catch (_: Exception) {
         }
+
         projection = null
 
         translator?.close()
         translator = null
+        translatorReady = false
 
         tts?.stop()
         tts?.shutdown()
         tts = null
+        ttsReady = false
 
         super.onDestroy()
     }
