@@ -31,6 +31,7 @@ import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 
 private data class SourceLanguage(
     val label: String,
@@ -47,6 +48,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var translator: Translator? = null
+
+    private val translationGeneration = AtomicLong(0)
 
     private var selectedLanguage by mutableStateOf(
         SourceLanguage("English", "en-IN", "en")
@@ -255,9 +258,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 ) {
                                     languages.forEach { language ->
                                         DropdownMenuItem(
-                                            text = {
-                                                Text(language.label)
-                                            },
+                                            text = { Text(language.label) },
                                             onClick = {
                                                 selectedLanguage = language
                                                 expanded = false
@@ -436,12 +437,32 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun stopScreenCapture() {
+
+        // Invalidate every pending translation callback.
+        translationGeneration.incrementAndGet()
+
+        try {
+            speechRecognizer?.cancel()
+            speechRecognizer?.destroy()
+        } catch (_: Exception) {
+        }
+
+        speechRecognizer = null
+        listening = false
+
+        // Stop MainActivity TTS.
+        try {
+            tts?.stop()
+        } catch (_: Exception) {
+        }
+
+        // Stop background dubbing service.
         stopService(
             Intent(this, LiveDubService::class.java)
         )
 
         screenCaptureStarted = false
-        status = "Screen capture stopped."
+        status = "Screen share stopped. Tamil voice stopped."
     }
 
     private fun startListeningNow() {
@@ -551,6 +572,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     private fun translateToTamil(text: String) {
 
+        val requestGeneration = translationGeneration.get()
+
         status = "Downloading language model if needed..."
 
         translator?.close()
@@ -560,13 +583,22 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             .setTargetLanguage("ta")
             .build()
 
-        translator = Translation.getClient(options)
+        val currentTranslator = Translation.getClient(options)
+        translator = currentTranslator
 
-        translator?.downloadModelIfNeeded()
-            ?.addOnSuccessListener {
+        currentTranslator.downloadModelIfNeeded()
+            .addOnSuccessListener {
 
-                translator?.translate(text)
-                    ?.addOnSuccessListener { translated ->
+                if (requestGeneration != translationGeneration.get()) {
+                    return@addOnSuccessListener
+                }
+
+                currentTranslator.translate(text)
+                    .addOnSuccessListener { translated ->
+
+                        if (requestGeneration != translationGeneration.get()) {
+                            return@addOnSuccessListener
+                        }
 
                         tamilText = translated
                         status = "Tamil translation ready."
@@ -580,26 +612,59 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             )
                         }
                     }
-                    ?.addOnFailureListener { error ->
-                        status = "Translation failed: ${error.localizedMessage}"
+                    .addOnFailureListener { error ->
+                        if (requestGeneration == translationGeneration.get()) {
+                            status = "Translation failed: ${error.localizedMessage}"
+                        }
                     }
             }
-            ?.addOnFailureListener { error ->
-                status = "Model download failed: ${error.localizedMessage}"
+            .addOnFailureListener { error ->
+                if (requestGeneration == translationGeneration.get()) {
+                    status = "Model download failed: ${error.localizedMessage}"
+                }
             }
     }
 
     private fun stopListening() {
-        speechRecognizer?.stopListening()
+        translationGeneration.incrementAndGet()
+
+        try {
+            speechRecognizer?.cancel()
+        } catch (_: Exception) {
+        }
+
+        try {
+            tts?.stop()
+        } catch (_: Exception) {
+        }
+
         listening = false
         status = "Stopped."
     }
 
     override fun onDestroy() {
-        speechRecognizer?.destroy()
+        translationGeneration.incrementAndGet()
+
+        try {
+            speechRecognizer?.cancel()
+            speechRecognizer?.destroy()
+        } catch (_: Exception) {
+        }
+
+        speechRecognizer = null
+
+        try {
+            tts?.stop()
+            tts?.shutdown()
+        } catch (_: Exception) {
+        }
+
+        tts = null
+        ttsReady = false
+
         translator?.close()
-        tts?.stop()
-        tts?.shutdown()
+        translator = null
+
         super.onDestroy()
     }
 }
