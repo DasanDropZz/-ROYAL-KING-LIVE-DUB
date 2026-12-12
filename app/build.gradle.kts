@@ -1,3 +1,4 @@
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -12,8 +13,13 @@ android {
         applicationId = "com.royalking.livedub"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+
+        versionCode = 2
+        versionName = "0.2.0"
+
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
     }
 
     buildFeatures {
@@ -31,14 +37,20 @@ android {
 }
 
 dependencies {
-    implementation("com.alphacephei:vosk-android:0.3.47")
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
+
     implementation("androidx.activity:activity-compose:1.10.0")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.runtime:runtime")
+
+    implementation("com.alphacephei:vosk-android:0.3.47")
     implementation("com.google.mlkit:translate:17.0.3")
+
+    // Sherpa-ONNX offline speaker diarization
+    implementation(files("libs/sherpa-onnx-2.0.4.aar"))
+
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
