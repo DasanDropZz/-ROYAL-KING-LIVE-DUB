@@ -32,9 +32,20 @@ jobs:
       - name: Download Sherpa ONNX AAR
         run: |
           mkdir -p app/libs
-          curl -fL \
-            https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar \
-            -o app/libs/sherpa-onnx-2.0.4.aar
+          curl -fL https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar -o app/libs/sherpa-onnx-2.0.4.aar
+
+      - name: Download Speaker AI Models
+        run: |
+          mkdir -p app/src/main/assets
+          cd app/src/main/assets
+
+          curl -fL https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2 -o segmentation.tar.bz2
+
+          tar -xjf segmentation.tar.bz2
+          mv sherpa-onnx-pyannote-segmentation-3-0/model.onnx segmentation.onnx
+          rm -rf sherpa-onnx-pyannote-segmentation-3-0 segmentation.tar.bz2
+
+          curl -fL https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx -o embedding.onnx
 
       - name: Build APK
         run: gradle assembleDebug
