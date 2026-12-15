@@ -137,7 +137,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        tts = TextToSpeech(this, this)
+        tts = TextToSpeech(this, this, "com.nekospeak.tts")
 
         if (
             Build.VERSION.SDK_INT >= 33 &&
