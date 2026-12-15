@@ -163,7 +163,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             tts?.language = Locale("ta", "IN")
             selectedVoiceStyle = getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
                 .getInt(TamilVoiceStyle.KEY, 0).coerceIn(0, TamilVoiceStyle.styles.lastIndex)
-            TamilVoiceStyle.apply(tts, selectedVoiceStyle)
+            val voices = TamilVoiceStyle.availableTamilVoices(tts)
+            if (voices.size >= 2) {
+                TamilVoiceStyle.apply(tts, selectedVoiceStyle)
+                status = "Tamil voices ready: Female Voice I / Male Voice II."
+            } else {
+                status = "Only ${voices.size} Tamil voice(s) detected by the speech engine."
+            }
         }
     }
 
@@ -295,7 +301,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                                 selectedVoiceStyle = index
                                                 getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
                                                     .edit().putInt(TamilVoiceStyle.KEY, index).apply()
-                                                TamilVoiceStyle.apply(tts, index)
+                                                val voiceApplied = TamilVoiceStyle.apply(tts, index)
                                                 if (screenCaptureStarted) {
                                                     val voiceIntent = Intent(
                                                         this@MainActivity,
@@ -307,14 +313,18 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                                     startService(voiceIntent)
                                                 }
                                                 voiceMenuExpanded = false
-                                                status = "${style.name} selected for live dubbing."
+                                                status = if (voiceApplied) {
+                                                    "${style.name} selected."
+                                                } else {
+                                                    "That Tamil voice is not available in the active TTS engine."
+                                                }
                                             }
                                         )
                                     }
                                 }
                             }
                             Text(
-                                "Voice styles use your phone's installed Tamil speech engine.",
+                                "Uses the actual Female Voice I and Male Voice II installed on your phone.",
                                 color = Color.Gray,
                                 fontSize = 11.sp
                             )
