@@ -673,7 +673,8 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
                             Log.w(TAG, "Could not obtain audio focus for Tamil dubbing")
                         }
                         pendingTts.incrementAndGet()
-                        val voiceId = prefs.getString(TamilVoiceStyle.KEY_VOICE_ID, null)
+                        val voiceId = getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
+                            .getString(TamilVoiceStyle.KEY_VOICE_ID, null)
                             ?.takeIf { it.isNotBlank() }
                             ?: tts?.voice?.name.orEmpty()
                         val volumeParams = Bundle().apply {
