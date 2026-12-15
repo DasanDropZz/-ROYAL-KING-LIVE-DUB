@@ -810,8 +810,8 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
                             // Keep NekoSpeak at Android's maximum supported TTS gain.
                             putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
                             // Per-utterance pace and pitch hints add subtle expression where supported by the TTS engine.
-                            putString(TextToSpeech.Engine.KEY_PARAM_RATE, prosody.first.toString())
-                            putString(TextToSpeech.Engine.KEY_PARAM_PITCH, prosody.second.toString())
+                            putString("rate", prosody.first.toString())
+                            putString("pitch", prosody.second.toString())
                             putString("com.nekospeak.tts.modelId", "mithi_flash")
                             putString("com.nekospeak.tts.previewVoice", chunkVoiceId)
                         }
