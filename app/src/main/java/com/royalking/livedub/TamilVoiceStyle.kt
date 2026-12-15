@@ -4,13 +4,11 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.Voice
 
 /**
- * Leaves voice selection to the active system TTS engine (NekoSpeak).
+ * Selects the installed Tamil voice explicitly.
  *
- * NekoSpeak's voice IDs exposed to Android are generic locale IDs and do not
- * reliably identify gender. Calling setVoice() with an alphabetically chosen
- * ID can override the Male/Female voice selected inside NekoSpeak. Therefore
- * the app must preserve the engine's selected default voice until it has
- * reliable gender-labelled voice IDs for automatic switching.
+ * The user confirmed that the first Tamil voice exposed by NekoSpeak is
+ * female and the second is male. Keep this order stable and apply the
+ * selected Voice object after setLanguage() has selected Tamil.
  */
 object TamilVoiceStyle {
     const val PREFS = "royal_king_voice_settings"
@@ -19,8 +17,8 @@ object TamilVoiceStyle {
     data class Style(val name: String)
 
     val styles = listOf(
-        Style("System selected voice"),
-        Style("System selected voice")
+        Style("Female"),
+        Style("Male")
     )
 
     fun availableTamilVoices(tts: TextToSpeech?): List<Voice> =
@@ -32,13 +30,14 @@ object TamilVoiceStyle {
 
     fun voiceLabel(tts: TextToSpeech?, index: Int): String {
         val voices = availableTamilVoices(tts)
-        return voices.getOrNull(index)?.name ?: "NekoSpeak default"
+        val voice = voices.getOrNull(index) ?: return "Tamil voice unavailable"
+        val gender = styles.getOrNull(index)?.name ?: "Tamil"
+        return "$gender • ${voice.name}"
     }
 
-    /**
-     * Do not call TextToSpeech.setVoice here. The selected NekoSpeak voice
-     * should remain active for both the activity and live dubbing service.
-     */
-    fun apply(tts: TextToSpeech?, index: Int): Boolean =
-        tts != null && availableTamilVoices(tts).isNotEmpty()
+    fun apply(tts: TextToSpeech?, index: Int): Boolean {
+        tts ?: return false
+        val voice = availableTamilVoices(tts).getOrNull(index) ?: return false
+        return tts.setVoice(voice) == TextToSpeech.SUCCESS
+    }
 }
