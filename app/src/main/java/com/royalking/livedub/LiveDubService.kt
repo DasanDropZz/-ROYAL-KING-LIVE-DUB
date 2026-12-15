@@ -15,13 +15,12 @@ import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
-import com.google.mlkit.nl.translate.Translation
-import com.google.mlkit.nl.translate.Translator
-import com.google.mlkit.nl.translate.TranslatorOptions
 import org.json.JSONObject
 import org.vosk.Model
 import org.vosk.Recognizer
@@ -57,7 +56,6 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
 
     private var model: Model? = null
     private var recognizer: Recognizer? = null
-    private var translator: Translator? = null
     private var tts: TextToSpeech? = null
 
     @Volatile
@@ -65,9 +63,6 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
 
     @Volatile
     private var ttsReady = false
-
-    @Volatile
-    private var translatorReady = false
 
     private val pendingTts = AtomicInteger(0)
     private val sessionGeneration = AtomicLong(0)
@@ -241,22 +236,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
         model = Model(modelDirectory.absolutePath)
         recognizer = Recognizer(model, 16000.0f)
 
-        translator = Translation.getClient(
-            TranslatorOptions.Builder()
-                .setSourceLanguage("en")
-                .setTargetLanguage("ta")
-                .build()
-        )
 
-        translator?.downloadModelIfNeeded()
-            ?.addOnSuccessListener {
-                translatorReady = true
-                Log.d(TAG, "Tamil translation model ready")
-            }
-            ?.addOnFailureListener {
-                translatorReady = false
-                Log.e(TAG, "Tamil translation model download failed", it)
-            }
 
         updateNotification("English speech model ready")
     }
@@ -536,80 +516,52 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
         if (cleanText.length < 4) return
 
         val requestGeneration = sessionGeneration.get()
-
         val now = System.currentTimeMillis()
         val normalized = cleanText.lowercase()
             .replace(Regex("[^a-z0-9 ]"), "")
             .trim()
 
         synchronized(duplicateLock) {
-            if (
-                normalized == lastSpokenText &&
+            if (normalized == lastSpokenText &&
                 now - lastSpokenTime < DUPLICATE_WINDOW_MS
-            ) {
-                return
-            }
-
+            ) return
             lastSpokenText = normalized
             lastSpokenTime = now
         }
 
-        val currentTranslator = translator ?: return
+        if (pendingTts.get() >= MAX_PENDING_TTS) return
 
-        if (!translatorReady) {
-            Log.d(TAG, "Waiting for Tamil translation model")
-            return
-        }
+        Thread {
+            try {
+                val translated = GeminiTranslator.translate(cleanText, "English")
+                if (!capturing || requestGeneration != sessionGeneration.get()) return@Thread
+                if (translated.isBlank() || !ttsReady) return@Thread
+                if (pendingTts.get() >= MAX_PENDING_TTS) return@Thread
 
-        currentTranslator.translate(cleanText)
-            .addOnSuccessListener { translated ->
-
-                if (!capturing) return@addOnSuccessListener
-
-                if (requestGeneration != sessionGeneration.get()) {
-                    return@addOnSuccessListener
-                }
-
-                if (translated.isBlank() || !ttsReady) {
-                    return@addOnSuccessListener
-                }
-
-                if (pendingTts.get() >= MAX_PENDING_TTS) {
-                    Log.d(TAG, "TTS queue limit reached")
-                    return@addOnSuccessListener
-                }
-
-                synchronized(ttsLock) {
-                    if (!capturing) return@addOnSuccessListener
-
-                    if (requestGeneration != sessionGeneration.get()) {
-                        return@addOnSuccessListener
-                    }
-
-                    Log.d(TAG, "English: $cleanText")
-                    Log.d(TAG, "Tamil: $translated")
-
-                    pendingTts.incrementAndGet()
-
-                    val result = tts?.speak(
-                        translated,
-                        TextToSpeech.QUEUE_ADD,
-                        null,
-                        "royal-${System.currentTimeMillis()}"
-                    )
-
-                    if (result == TextToSpeech.ERROR) {
-                        pendingTts.updateAndGet {
-                            (it - 1).coerceAtLeast(0)
+                Handler(Looper.getMainLooper()).post {
+                    if (!capturing || requestGeneration != sessionGeneration.get()) return@post
+                    synchronized(ttsLock) {
+                        if (!capturing || requestGeneration != sessionGeneration.get()) return@synchronized
+                        Log.d(TAG, "English: $cleanText")
+                        Log.d(TAG, "Tamil (Gemini): $translated")
+                        pendingTts.incrementAndGet()
+                        val result = tts?.speak(
+                            translated,
+                            TextToSpeech.QUEUE_ADD,
+                            null,
+                            "royal-${System.currentTimeMillis()}"
+                        )
+                        if (result == TextToSpeech.ERROR) {
+                            pendingTts.updateAndGet { (it - 1).coerceAtLeast(0) }
                         }
                     }
                 }
-            }
-            ?.addOnFailureListener {
-                if (capturing) {
-                    Log.e(TAG, "Tamil translation failed", it)
+            } catch (error: Exception) {
+                if (capturing && requestGeneration == sessionGeneration.get()) {
+                    Log.e(TAG, "Gemini translation failed", error)
                 }
             }
+        }.apply { name = "RoyalGeminiTranslate"; start() }
     }
 
     private fun buildNotification(message: String): Notification {
