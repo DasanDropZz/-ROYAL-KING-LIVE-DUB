@@ -162,7 +162,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         if (ttsReady) {
             tts?.language = Locale("ta", "IN")
             selectedVoiceStyle = getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
-                .getInt(TamilVoiceStyle.KEY, 0).coerceIn(0, TamilVoiceStyle.styles.lastIndex)
+                .getInt(TamilVoiceStyle.KEY, 1).coerceIn(0, TamilVoiceStyle.styles.lastIndex)
             val voices = TamilVoiceStyle.availableTamilVoices(tts)
             if (voices.size >= 2) {
                 TamilVoiceStyle.apply(tts, selectedVoiceStyle)
@@ -299,7 +299,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 ) {
                                     TamilVoiceStyle.availableTamilVoices(tts).take(TamilVoiceStyle.styles.size).forEachIndexed { index, voice ->
                                         DropdownMenuItem(
-                                            text = { Text("Voice ${index + 1} • ${voice.name}") },
+                                            text = { Text("${TamilVoiceStyle.styles[index].name} • ${voice.name}") },
                                             onClick = {
                                                 selectedVoiceStyle = index
                                                 getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
