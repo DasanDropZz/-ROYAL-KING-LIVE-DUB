@@ -670,14 +670,6 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
             Log.e(TAG, "Projection stop failed", e)
         }
 
-        try {
-            translator?.close()
-        } catch (_: Exception) {
-        }
-
-        translator = null
-        translatorReady = false
-
         synchronized(ttsLock) {
             try {
                 tts?.stop()
