@@ -737,6 +737,26 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
+    // Lightweight expressive delivery based on Tamil dialogue cues.
+    // The selected NekoSpeak voice remains unchanged; these are per-utterance prosody hints.
+    private fun dialogueProsody(text: String): Pair<Float, Float> {
+        val value = text.lowercase()
+        val angry = listOf("டேய்", "ஏய்", "போடா", "முட்டாள்", "கொன்ற", "அடி", "சாவ", "அடிச்சு", "வேண்டாம்").any { value.contains(it) } ||
+            value.count { it == '!' || it == '！' } >= 2
+        val sad = listOf("அழு", "கண்ணீர்", "பிரிவு", "தனிமை", "மன்னிச்சு", "மன்னிக்க", "இழந்த", "வலிக்குது", "வருத்தம்").any { value.contains(it) }
+        val excited = listOf("சூப்பர்", "அருமை", "ஜெயிச்ச", "வெற்றி", "வாழ்த்த", "சந்தோஷ", "வாவ்").any { value.contains(it) }
+        val question = value.trimEnd().endsWith("?") || value.trimEnd().endsWith("？") ||
+            listOf("ஏன்", "எப்படி", "என்ன", "யாரு", "யார்", "எங்கே", "எதுக்கு").any { value.contains(it) }
+
+        return when {
+            angry -> 1.04f to 0.94f
+            sad -> 0.90f to 0.94f
+            excited -> 1.10f to 1.06f
+            question -> 1.02f to 1.03f
+            else -> 1.0f to 1.0f
+        }
+    }
+
     private fun translateAndSpeak(text: String) {
         if (!capturing) return
 
@@ -785,9 +805,13 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
                             Log.w(TAG, "Could not obtain audio focus for Tamil dubbing")
                         }
                         pendingTts.incrementAndGet()
+                        val prosody = dialogueProsody(translated)
                         val volumeParams = Bundle().apply {
                             // Keep NekoSpeak at Android's maximum supported TTS gain.
                             putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
+                            // Per-utterance pace and pitch hints add subtle expression where supported by the TTS engine.
+                            putString(TextToSpeech.Engine.KEY_PARAM_RATE, prosody.first.toString())
+                            putString(TextToSpeech.Engine.KEY_PARAM_PITCH, prosody.second.toString())
                             putString("com.nekospeak.tts.modelId", "mithi_flash")
                             putString("com.nekospeak.tts.previewVoice", chunkVoiceId)
                         }
