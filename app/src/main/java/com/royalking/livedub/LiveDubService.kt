@@ -116,7 +116,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
                 .getInt(TamilVoiceStyle.KEY, 1)
                 .coerceIn(0, TamilVoiceStyle.styles.lastIndex)
             val voiceApplied = TamilVoiceStyle.apply(tts, voiceStyle)
-            Log.d(TAG, "Initial Tamil voice selection applied: $voiceApplied")
+            Log.d(TAG, "TTS engine: ${tts?.defaultEngine}; active voice: ${tts?.voice?.name}; voice apply: $voiceApplied")
 
             ttsReady =
                 result != TextToSpeech.LANG_MISSING_DATA &&
