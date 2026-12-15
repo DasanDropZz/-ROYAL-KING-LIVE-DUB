@@ -27,9 +27,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import com.google.mlkit.nl.translate.Translation
-import com.google.mlkit.nl.translate.Translator
-import com.google.mlkit.nl.translate.TranslatorOptions
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
@@ -47,7 +44,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var speechRecognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
-    private var translator: Translator? = null
 
     private val translationGeneration = AtomicLong(0)
 
@@ -571,58 +567,34 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun translateToTamil(text: String) {
-
         val requestGeneration = translationGeneration.get()
+        val language = selectedLanguage.label
+        status = "Gemini is translating..."
 
-        status = "Downloading language model if needed..."
-
-        translator?.close()
-
-        val options = TranslatorOptions.Builder()
-            .setSourceLanguage(selectedLanguage.mlKitCode)
-            .setTargetLanguage("ta")
-            .build()
-
-        val currentTranslator = Translation.getClient(options)
-        translator = currentTranslator
-
-        currentTranslator.downloadModelIfNeeded()
-            .addOnSuccessListener {
-
-                if (requestGeneration != translationGeneration.get()) {
-                    return@addOnSuccessListener
+        Thread {
+            try {
+                val translated = GeminiTranslator.translate(text, language)
+                runOnUiThread {
+                    if (requestGeneration != translationGeneration.get()) return@runOnUiThread
+                    tamilText = translated
+                    status = "Gemini Tamil translation ready."
+                    if (ttsReady) {
+                        tts?.speak(
+                            translated,
+                            TextToSpeech.QUEUE_FLUSH,
+                            null,
+                            "royal-auto"
+                        )
+                    }
                 }
-
-                currentTranslator.translate(text)
-                    .addOnSuccessListener { translated ->
-
-                        if (requestGeneration != translationGeneration.get()) {
-                            return@addOnSuccessListener
-                        }
-
-                        tamilText = translated
-                        status = "Tamil translation ready."
-
-                        if (ttsReady) {
-                            tts?.speak(
-                                translated,
-                                TextToSpeech.QUEUE_FLUSH,
-                                null,
-                                "royal-auto"
-                            )
-                        }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    if (requestGeneration == translationGeneration.get()) {
+                        status = "Gemini translation failed: ${error.localizedMessage}"
                     }
-                    .addOnFailureListener { error ->
-                        if (requestGeneration == translationGeneration.get()) {
-                            status = "Translation failed: ${error.localizedMessage}"
-                        }
-                    }
-            }
-            .addOnFailureListener { error ->
-                if (requestGeneration == translationGeneration.get()) {
-                    status = "Model download failed: ${error.localizedMessage}"
                 }
             }
+        }.apply { name = "RoyalGeminiMicTranslate"; start() }
     }
 
     private fun stopListening() {
@@ -661,9 +633,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
         tts = null
         ttsReady = false
-
-        translator?.close()
-        translator = null
 
         super.onDestroy()
     }
