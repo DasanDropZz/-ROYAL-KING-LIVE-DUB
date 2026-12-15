@@ -426,12 +426,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     OutlinedButton(
                         onClick = {
                             if (tamilText.isNotBlank() && ttsReady) {
-                                tts?.speak(
-                                    tamilText,
-                                    TextToSpeech.QUEUE_FLUSH,
-                                    null,
-                                    "royal-tamil"
-                                )
+                                speakTamil(tamilText, "royal-tamil")
                             }
                         },
                         modifier = Modifier.fillMaxWidth()
@@ -489,6 +484,20 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 )
             }
         }
+    }
+
+    // Re-apply the chosen NekoSpeak voice immediately before every utterance.
+    // Some TTS engines fall back to their default voice between language and speak calls.
+    private fun speakTamil(text: String, utteranceId: String) {
+        val engine = tts ?: return
+        if (!ttsReady || text.isBlank()) return
+
+        val index = selectedVoiceStyle.coerceIn(0, TamilVoiceStyle.styles.lastIndex)
+        val applied = TamilVoiceStyle.apply(engine, index)
+        val activeVoice = engine.voice?.name ?: "unknown"
+        status = "Tamil ${TamilVoiceStyle.styles[index].name} | Active: $activeVoice | Applied: $applied"
+
+        engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
     }
 
     private fun requestScreenCapture() {
@@ -648,12 +657,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     tamilText = translated
                     status = "Gemini Tamil translation ready."
                     if (ttsReady) {
-                        tts?.speak(
-                            translated,
-                            TextToSpeech.QUEUE_FLUSH,
-                            null,
-                            "royal-auto"
-                        )
+                        speakTamil(translated, "royal-auto")
                     }
                 }
             } catch (error: Exception) {
