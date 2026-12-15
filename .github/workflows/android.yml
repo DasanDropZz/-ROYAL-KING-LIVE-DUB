@@ -78,6 +78,18 @@ jobs:
 
           echo "Speaker AI models verified."
 
+      - name: Download Vosk English Model
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/main/assets
+          curl -fL --retry 3 --retry-delay 2 \
+            https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip \
+            -o app/src/main/assets/vosk-model-en-us-0.15.zip
+          test -s app/src/main/assets/vosk-model-en-us-0.15.zip
+          test "$(stat -c%s app/src/main/assets/vosk-model-en-us-0.15.zip)" -gt 1000000
+          echo "Bundled Vosk model verified."
+
       - name: Build APK
         run: gradle assembleDebug
 
