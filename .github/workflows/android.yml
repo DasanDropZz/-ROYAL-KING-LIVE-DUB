@@ -91,7 +91,9 @@ jobs:
           echo "Bundled Vosk model verified."
 
       - name: Build APK
-        run: gradle assembleDebug
+        run: |
+          echo "Building ROYAL KING LIVE DUB version 0.3.0"
+          gradle assembleDebug
 
       - name: Verify APK
         shell: bash
