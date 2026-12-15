@@ -56,6 +56,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var status by mutableStateOf("Ready. Choose a language.")
     private var sourceText by mutableStateOf("")
     private var tamilText by mutableStateOf("")
+    private var selectedVoiceStyle by mutableIntStateOf(0)
+    private var voiceMenuExpanded by mutableStateOf(false)
 
     private val languages = listOf(
         SourceLanguage("English", "en-IN", "en"),
@@ -159,6 +161,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
         if (ttsReady) {
             tts?.language = Locale("ta", "IN")
+            selectedVoiceStyle = getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
+                .getInt(TamilVoiceStyle.KEY, 0).coerceIn(0, TamilVoiceStyle.styles.lastIndex)
+            TamilVoiceStyle.apply(tts, selectedVoiceStyle)
         }
     }
 
@@ -263,6 +268,46 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                     }
                                 }
                             }
+
+                            Spacer(Modifier.height(14.dp))
+
+                            Text(
+                                "TAMIL DUBBING VOICE",
+                                color = gold,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Box {
+                                OutlinedButton(
+                                    onClick = { voiceMenuExpanded = true },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(TamilVoiceStyle.styles[selectedVoiceStyle].name, color = Color.White)
+                                }
+                                DropdownMenu(
+                                    expanded = voiceMenuExpanded,
+                                    onDismissRequest = { voiceMenuExpanded = false }
+                                ) {
+                                    TamilVoiceStyle.styles.forEachIndexed { index, style ->
+                                        DropdownMenuItem(
+                                            text = { Text(style.name) },
+                                            onClick = {
+                                                selectedVoiceStyle = index
+                                                getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
+                                                    .edit().putInt(TamilVoiceStyle.KEY, index).apply()
+                                                TamilVoiceStyle.apply(tts, index)
+                                                voiceMenuExpanded = false
+                                                status = "${style.name} selected for live dubbing."
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                "Voice styles use your phone's installed Tamil speech engine.",
+                                color = Color.Gray,
+                                fontSize = 11.sp
+                            )
 
                             Spacer(Modifier.height(12.dp))
 
