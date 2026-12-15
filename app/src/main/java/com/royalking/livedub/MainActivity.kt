@@ -56,7 +56,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var status by mutableStateOf("Ready. Choose a language.")
     private var sourceText by mutableStateOf("")
     private var tamilText by mutableStateOf("")
-    private var selectedVoiceStyle by mutableIntStateOf(0)
+    private var selectedVoiceId by mutableStateOf("")
     private var voiceMenuExpanded by mutableStateOf(false)
 
     private val languages = listOf(
@@ -161,16 +161,15 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
         if (ttsReady) {
             tts?.language = Locale("ta", "IN")
-            selectedVoiceStyle = getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
-                .getInt(TamilVoiceStyle.KEY, 0).coerceIn(0, TamilVoiceStyle.styles.lastIndex)
-            val voices = TamilVoiceStyle.availableTamilVoices(tts)
-            if (voices.size >= 2) {
-                TamilVoiceStyle.apply(tts, selectedVoiceStyle)
-                val installedEngines = tts?.engines.orEmpty().joinToString(" / ") { "${it.label} [${it.name}]" }
-                status = "Default: ${tts?.defaultEngine ?: "unknown"} | Active voice: ${tts?.voice?.name ?: "unknown"} | Engines: $installedEngines | Tamil voices: ${voices.take(2).joinToString(" / ") { it.name }}"
-            } else {
-                status = "Only ${voices.size} Tamil voice(s) detected by the speech engine."
+            val prefs = getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
+            selectedVoiceId = TamilVoiceStyle.selectedVoiceId(tts, prefs)
+            if (selectedVoiceId.isNotBlank()) {
+                TamilVoiceStyle.apply(tts, selectedVoiceId)
+                prefs.edit().putString(TamilVoiceStyle.KEY_VOICE_ID, selectedVoiceId).apply()
             }
+            val voices = TamilVoiceStyle.availableTamilVoices(tts)
+            val installedEngines = tts?.engines.orEmpty().joinToString(" / ") { "${it.label} [${it.name}]" }
+            status = "NekoSpeak Tamil voices detected: ${voices.size} | Active: ${tts?.voice?.name ?: "unknown"} | Engines: $installedEngines"
         }
     }
 
@@ -290,7 +289,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
-                                        "Voice ${selectedVoiceStyle + 1} • ${TamilVoiceStyle.voiceLabel(tts, selectedVoiceStyle)}",
+                                        selectedVoiceId.ifBlank { "Choose installed Tamil voice" },
                                         color = Color.White
                                     )
                                 }
@@ -298,15 +297,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                     expanded = voiceMenuExpanded,
                                     onDismissRequest = { voiceMenuExpanded = false }
                                 ) {
-                                    TamilVoiceStyle.availableTamilVoices(tts).take(TamilVoiceStyle.styles.size).forEachIndexed { index, voice ->
+                                    TamilVoiceStyle.availableTamilVoices(tts).forEach { voice ->
                                         DropdownMenuItem(
-                                            text = { Text("${TamilVoiceStyle.styles[index].name} • ${voice.name}") },
+                                            text = { Text(voice.name) },
                                             onClick = {
-                                                selectedVoiceStyle = index
+                                                selectedVoiceId = voice.name
                                                 getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
-                                                    .edit().putInt(TamilVoiceStyle.KEY, index).apply()
-                                                // Recreate the NekoSpeak connection so the engine starts a fresh
-                                                // synthesis session for the newly selected Tamil voice.
+                                                    .edit().putString(TamilVoiceStyle.KEY_VOICE_ID, voice.name).apply()
                                                 ttsReady = false
                                                 try {
                                                     tts?.stop()
@@ -324,19 +321,19 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                                         LiveDubService::class.java
                                                     ).apply {
                                                         action = LiveDubService.ACTION_SET_VOICE_STYLE
-                                                        putExtra(LiveDubService.EXTRA_VOICE_STYLE, index)
+                                                        putExtra(LiveDubService.EXTRA_VOICE_ID, voice.name)
                                                     }
                                                     startService(voiceIntent)
                                                 }
                                                 voiceMenuExpanded = false
-                                                status = "Switching to ${TamilVoiceStyle.styles[index].name} voice… wait for TTS to reconnect."
+                                                status = "Switching to ${voice.name}… wait for TTS to reconnect."
                                             }
                                         )
                                     }
                                 }
                             }
                             Text(
-                                "Choose a Tamil voice by its installed engine name. Tap PLAY TAMIL VOICE to test it.",
+                                "All Tamil voices detected from NekoSpeak are listed here. Tap PLAY TAMIL VOICE to test your selection.",
                                 color = Color.Gray,
                                 fontSize = 11.sp
                             )
@@ -500,10 +497,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         val engine = tts ?: return
         if (!ttsReady || text.isBlank()) return
 
-        val index = selectedVoiceStyle.coerceIn(0, TamilVoiceStyle.styles.lastIndex)
-        val applied = TamilVoiceStyle.apply(engine, index)
+        val voiceId = selectedVoiceId.ifBlank {
+            TamilVoiceStyle.selectedVoiceId(engine, getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE))
+        }
+        val applied = TamilVoiceStyle.apply(engine, voiceId)
         val activeVoice = engine.voice?.name ?: "unknown"
-        status = "Tamil ${TamilVoiceStyle.styles[index].name} | Active: $activeVoice | Applied: $applied"
+        status = "Tamil voice: $activeVoice | Applied: $applied"
 
         engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
     }
