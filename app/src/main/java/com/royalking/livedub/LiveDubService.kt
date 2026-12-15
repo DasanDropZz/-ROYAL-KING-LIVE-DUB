@@ -32,6 +32,7 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
+import kotlin.math.sqrt
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -55,6 +56,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
 
         private const val DUPLICATE_WINDOW_MS = 10000L
         private const val MAX_PENDING_TTS = 2
+        private const val ninePitchWindow = 9
     }
 
     private var projection: MediaProjection? = null
@@ -83,7 +85,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
     private var audioFocusRequest: AudioFocusRequest? = null
     private val ttsAudioAttributes by lazy {
         AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+            .setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
     }
@@ -91,6 +93,8 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
     private var lastSpokenText = ""
     private var lastSpokenTime = 0L
     private var lastAcceptedWords = emptyList<String>()
+    private val pitchLock = Any()
+    private val recentPitchHz = ArrayList<Float>()
     private var lastAcceptedTime = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -433,6 +437,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
 
                 if (count <= 0) continue
                 if (!capturing) break
+                updateSpeakerPitch(buffer, count)
 
                 try {
                     val currentRecognizer = recognizer ?: continue
@@ -465,10 +470,12 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
                             stableCount++
                         }
 
-                        val safeEnd = stableCount - 2
+                        // Start dubbing after a shorter stable prefix instead of waiting
+                        // for a long sentence. One trailing word is retained as context.
+                        val safeEnd = stableCount - 1
                         val availableStableWords = safeEnd - committedWords.size
-                        if (availableStableWords >= 4) {
-                            val chunkSize = minOf(availableStableWords, 8)
+                        if (availableStableWords >= 2) {
+                            val chunkSize = minOf(availableStableWords, 6)
                             val chunk = partialWords
                                 .drop(committedWords.size)
                                 .take(chunkSize)
@@ -627,11 +634,80 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
+
+    /**
+     * Estimate dominant voiced pitch from captured source audio.
+     * This is a conservative heuristic, not reliable biological gender detection.
+     */
+    private fun updateSpeakerPitch(samples: ShortArray, count: Int) {
+        val size = minOf(count, 1024)
+        if (size < 512) return
+        val start = count - size
+        var mean = 0.0
+        for (i in 0 until size) mean += samples[start + i].toDouble()
+        mean /= size
+        var energy = 0.0
+        for (i in 0 until size) {
+            val value = samples[start + i].toDouble() - mean
+            energy += value * value
+        }
+        val rms = sqrt(energy / size)
+        if (rms < 180.0) return
+
+        val minLag = 46
+        val maxLag = 213
+        var bestLag = 0
+        var bestCorrelation = 0.0
+        for (lag in minLag..maxLag) {
+            var cross = 0.0
+            var leftEnergy = 0.0
+            var rightEnergy = 0.0
+            val limit = size - lag
+            for (i in 0 until limit) {
+                val left = samples[start + i].toDouble() - mean
+                val right = samples[start + i + lag].toDouble() - mean
+                cross += left * right
+                leftEnergy += left * left
+                rightEnergy += right * right
+            }
+            val denominator = sqrt(leftEnergy * rightEnergy)
+            val correlation = if (denominator > 0.0) cross / denominator else 0.0
+            if (correlation > bestCorrelation) {
+                bestCorrelation = correlation
+                bestLag = lag
+            }
+        }
+        if (bestLag == 0 || bestCorrelation < 0.58) return
+
+        val pitchHz = 16000f / bestLag
+        synchronized(pitchLock) {
+            recentPitchHz.add(pitchHz)
+            while (recentPitchHz.size > ninePitchWindow) recentPitchHz.removeAt(0)
+        }
+    }
+
+    private fun detectedTamilVoiceId(): String {
+        val medianPitch = synchronized(pitchLock) {
+            if (recentPitchHz.size < 3) null
+            else recentPitchHz.sorted()[recentPitchHz.size / 2]
+        }
+        return when {
+            medianPitch != null && medianPitch < 165f -> "mithi:ta:satvik"
+            medianPitch != null && medianPitch > 185f -> "mithi:ta:charvi"
+            else -> {
+                val prefs = getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
+                TamilVoiceStyle.selectedVoiceId(tts, prefs)
+            }
+        }
+    }
+
     private fun translateAndSpeak(text: String) {
         if (!capturing) return
 
         val cleanText = text.trim()
         if (cleanText.length < 4) return
+        // Lock the source-speaker voice choice to this recognized chunk.
+        val chunkVoiceId = detectedTamilVoiceId()
 
         val requestGeneration = sessionGeneration.get()
         val now = System.currentTimeMillis()
@@ -673,14 +749,11 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
                             Log.w(TAG, "Could not obtain audio focus for Tamil dubbing")
                         }
                         pendingTts.incrementAndGet()
-                        val voiceId = getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
-                            .getString(TamilVoiceStyle.KEY_VOICE_ID, null)
-                            ?.takeIf { it.isNotBlank() }
-                            ?: tts?.voice?.name.orEmpty()
                         val volumeParams = Bundle().apply {
+                            // Keep NekoSpeak at Android's maximum supported TTS gain.
                             putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
                             putString("com.nekospeak.tts.modelId", "mithi_flash")
-                            putString("com.nekospeak.tts.previewVoice", voiceId)
+                            putString("com.nekospeak.tts.previewVoice", chunkVoiceId)
                         }
                         val result = tts?.speak(
                             translated,
