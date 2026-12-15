@@ -55,7 +55,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
             "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"
 
         private const val DUPLICATE_WINDOW_MS = 10000L
-        private const val MAX_PENDING_TTS = 1
+        private const val MAX_PENDING_TTS = 12
         private const val ninePitchWindow = 9
     }
 
@@ -760,7 +760,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
 
         if (pendingTts.get() >= MAX_PENDING_TTS) return
 
-        if (pendingTranslations.incrementAndGet() > 2) {
+        if (pendingTranslations.incrementAndGet() > 12) {
             pendingTranslations.decrementAndGet()
             Log.w(TAG, "Live translation queue full; dropping this chunk")
             return
