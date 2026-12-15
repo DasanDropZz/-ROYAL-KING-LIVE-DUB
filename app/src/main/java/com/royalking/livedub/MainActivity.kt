@@ -452,7 +452,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     )
 
                     Text(
-                        "Automatic video dubbing integration is pending.",
+                        "Screen-share dubbing uses the selected source language model.",
                         color = Color.Gray,
                         fontSize = 11.sp
                     )
