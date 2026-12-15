@@ -43,7 +43,8 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
         const val ACTION_SET_VOICE_STYLE = "com.royalking.livedub.SET_VOICE_STYLE"
-        const val EXTRA_VOICE_STYLE = "voice_style"
+        const val EXTRA_VOICE_STYLE = "voice_style" // legacy compatibility
+        const val EXTRA_VOICE_ID = "voice_id"
 
         private const val CHANNEL_ID = "royal_live_dub"
         private const val NOTIFICATION_ID = 101
@@ -112,11 +113,10 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
         if (status == TextToSpeech.SUCCESS) {
             tts?.setAudioAttributes(ttsAudioAttributes)
             val result = tts?.setLanguage(Locale("ta", "IN"))
-            val voiceStyle = getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
-                .getInt(TamilVoiceStyle.KEY, 1)
-                .coerceIn(0, TamilVoiceStyle.styles.lastIndex)
-            val voiceApplied = TamilVoiceStyle.apply(tts, voiceStyle)
-            Log.d(TAG, "TTS engine: ${tts?.defaultEngine}; active voice: ${tts?.voice?.name}; voice apply: $voiceApplied")
+            val prefs = getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
+            val voiceId = TamilVoiceStyle.selectedVoiceId(tts, prefs)
+            val voiceApplied = TamilVoiceStyle.apply(tts, voiceId)
+            Log.d(TAG, "TTS engine: ${tts?.defaultEngine}; requested voice ID: $voiceId; active voice: ${tts?.voice?.name}; voice apply: $voiceApplied")
 
             ttsReady =
                 result != TextToSpeech.LANG_MISSING_DATA &&
@@ -171,18 +171,21 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
     ): Int {
 
         if (intent?.action == ACTION_SET_VOICE_STYLE) {
-            val styleIndex = intent.getIntExtra(
-                EXTRA_VOICE_STYLE,
-                getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
-                    .getInt(TamilVoiceStyle.KEY, 0)
-            ).coerceIn(0, TamilVoiceStyle.styles.lastIndex)
+            val voiceId = intent.getStringExtra(EXTRA_VOICE_ID)
+                ?: run {
+                    val legacyIndex = intent.getIntExtra(
+                        EXTRA_VOICE_STYLE,
+                        getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
+                            .getInt(TamilVoiceStyle.KEY, 0)
+                    )
+                    if (legacyIndex == 1) "indic:ta:male" else "indic:ta:female"
+                }
 
             getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
-                .edit().putInt(TamilVoiceStyle.KEY, styleIndex).apply()
+                .edit().putString(TamilVoiceStyle.KEY_VOICE_ID, voiceId).apply()
 
             synchronized(ttsLock) {
-                // Recreate the engine connection instead of relying on a voice
-                // switch inside an already-running NekoSpeak synthesis session.
+                // Reconnect NekoSpeak to begin a clean synthesis session for this voice.
                 ttsReady = false
                 try {
                     tts?.stop()
@@ -190,7 +193,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
                 } catch (_: Exception) {
                 }
                 tts = TextToSpeech(this, this, "com.nekospeak.tts")
-                Log.d(TAG, "Reinitializing NekoSpeak for voice: ${TamilVoiceStyle.styles[styleIndex].name}")
+                Log.d(TAG, "Reinitializing NekoSpeak for voice ID: $voiceId")
             }
             return START_STICKY
         }
