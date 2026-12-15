@@ -162,11 +162,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         if (ttsReady) {
             tts?.language = Locale("ta", "IN")
             selectedVoiceStyle = getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
-                .getInt(TamilVoiceStyle.KEY, 1).coerceIn(0, TamilVoiceStyle.styles.lastIndex)
+                .getInt(TamilVoiceStyle.KEY, 0).coerceIn(0, TamilVoiceStyle.styles.lastIndex)
             val voices = TamilVoiceStyle.availableTamilVoices(tts)
             if (voices.size >= 2) {
                 TamilVoiceStyle.apply(tts, selectedVoiceStyle)
-                status = "Tamil voices detected: ${voices.take(2).joinToString(" / ") { it.name }}"
+                status = "TTS engine: ${tts?.defaultEngine ?: "unknown"} | Active voice: ${tts?.voice?.name ?: "unknown"} | Tamil voices: ${voices.take(2).joinToString(" / ") { it.name }}"
             } else {
                 status = "Only ${voices.size} Tamil voice(s) detected by the speech engine."
             }
