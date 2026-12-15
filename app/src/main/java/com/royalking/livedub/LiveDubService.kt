@@ -87,7 +87,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
     // from being re-captured and fed back into speech recognition.
     private val ttsAudioAttributes by lazy {
         AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+            .setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
     }
@@ -129,7 +129,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
             tts?.setAudioAttributes(ttsAudioAttributes)
             val result = tts?.setLanguage(Locale("ta", "IN"))
             // Slightly slower Tamil delivery improves word separation and intelligibility.
-            tts?.setSpeechRate(0.92f)
+            tts?.setSpeechRate(1.0f)
             val prefs = getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
             val voiceId = TamilVoiceStyle.selectedVoiceId(tts, prefs)
             val voiceApplied = TamilVoiceStyle.apply(tts, voiceId)
@@ -412,6 +412,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
             )
                 .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
                 .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                .excludeUid(applicationInfo.uid)
                 .build()
 
         val format = AudioFormat.Builder()
@@ -500,7 +501,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
 
                         // Start dubbing after a shorter stable prefix instead of waiting
                         // for a long sentence. One trailing word is retained as context.
-                        val safeEnd = stableCount - 1
+                        val safeEnd = stableCount
                         val availableStableWords = safeEnd - committedWords.size
                         if (availableStableWords >= 2) {
                             val chunkSize = minOf(availableStableWords, 6)
