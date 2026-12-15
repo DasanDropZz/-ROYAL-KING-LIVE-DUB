@@ -166,7 +166,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             val voices = TamilVoiceStyle.availableTamilVoices(tts)
             if (voices.size >= 2) {
                 TamilVoiceStyle.apply(tts, selectedVoiceStyle)
-                status = "TTS engine: ${tts?.defaultEngine ?: "unknown"} | Active voice: ${tts?.voice?.name ?: "unknown"} | Tamil voices: ${voices.take(2).joinToString(" / ") { it.name }}"
+                val installedEngines = tts?.engines.orEmpty().joinToString(" / ") { "${it.label} [${it.name}]" }
+                status = "Default: ${tts?.defaultEngine ?: "unknown"} | Active voice: ${tts?.voice?.name ?: "unknown"} | Engines: $installedEngines | Tamil voices: ${voices.take(2).joinToString(" / ") { it.name }}"
             } else {
                 status = "Only ${voices.size} Tamil voice(s) detected by the speech engine."
             }
