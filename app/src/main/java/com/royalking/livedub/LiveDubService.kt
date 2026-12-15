@@ -673,8 +673,13 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
                             Log.w(TAG, "Could not obtain audio focus for Tamil dubbing")
                         }
                         pendingTts.incrementAndGet()
+                        val voiceId = prefs.getString(TamilVoiceStyle.KEY_VOICE_ID, null)
+                            ?.takeIf { it.isNotBlank() }
+                            ?: tts?.voice?.name.orEmpty()
                         val volumeParams = Bundle().apply {
                             putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
+                            putString("com.nekospeak.tts.modelId", "mithi_flash")
+                            putString("com.nekospeak.tts.previewVoice", voiceId)
                         }
                         val result = tts?.speak(
                             translated,
