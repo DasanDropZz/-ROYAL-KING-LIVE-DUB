@@ -38,6 +38,8 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
     companion object {
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
+        const val ACTION_SET_VOICE_STYLE = "com.royalking.livedub.SET_VOICE_STYLE"
+        const val EXTRA_VOICE_STYLE = "voice_style"
 
         private const val CHANNEL_ID = "royal_live_dub"
         private const val NOTIFICATION_ID = 101
@@ -138,6 +140,25 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
         flags: Int,
         startId: Int
     ): Int {
+
+        if (intent?.action == ACTION_SET_VOICE_STYLE) {
+            val styleIndex = intent.getIntExtra(
+                EXTRA_VOICE_STYLE,
+                getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
+                    .getInt(TamilVoiceStyle.KEY, 0)
+            ).coerceIn(0, TamilVoiceStyle.styles.lastIndex)
+
+            getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
+                .edit().putInt(TamilVoiceStyle.KEY, styleIndex).apply()
+
+            synchronized(ttsLock) {
+                if (ttsReady) {
+                    TamilVoiceStyle.apply(tts, styleIndex)
+                    Log.d(TAG, "Applied live dubbing voice style: " + TamilVoiceStyle.styles[styleIndex].name)
+                }
+            }
+            return START_STICKY
+        }
 
         val notification = buildNotification("Preparing live dubbing...")
 
