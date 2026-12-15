@@ -296,6 +296,16 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                                 getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
                                                     .edit().putInt(TamilVoiceStyle.KEY, index).apply()
                                                 TamilVoiceStyle.apply(tts, index)
+                                                if (screenCaptureStarted) {
+                                                    val voiceIntent = Intent(
+                                                        this@MainActivity,
+                                                        LiveDubService::class.java
+                                                    ).apply {
+                                                        action = LiveDubService.ACTION_SET_VOICE_STYLE
+                                                        putExtra(LiveDubService.EXTRA_VOICE_STYLE, index)
+                                                    }
+                                                    startService(voiceIntent)
+                                                }
                                                 voiceMenuExpanded = false
                                                 status = "${style.name} selected for live dubbing."
                                             }
