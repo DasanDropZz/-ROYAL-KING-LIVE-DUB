@@ -234,11 +234,8 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
         }
 
         model = Model(modelDirectory.absolutePath)
-        recognizer = Recognizer(model, 16000.0f).apply {
-            // Shorten silence detection so screen-share dubbing starts sooner.
-            setEndpointerMode(Recognizer.EndpointerMode.SHORT)
-            setEndpointerDelays(5.0f, 0.35f, 15.0f)
-        }
+        // Keep the Vosk API compatible with the version bundled in this project.
+        recognizer = Recognizer(model, 16000.0f)
 
 
 
