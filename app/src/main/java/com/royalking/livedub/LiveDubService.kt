@@ -32,6 +32,7 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.ZipInputStream
@@ -70,6 +71,10 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
     private var ttsReady = false
 
     private val pendingTts = AtomicInteger(0)
+    private val pendingTranslations = AtomicInteger(0)
+    private val translationExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "RoyalGeminiQueue")
+    }
     private val sessionGeneration = AtomicLong(0)
     private val duplicateLock = Any()
     private val ttsLock = Any()
@@ -407,6 +412,8 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
         captureThread = Thread {
             Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
             val buffer = ShortArray(bufferSize)
+            var previousPartialWords = emptyList<String>()
+            var committedWords = emptyList<String>()
 
             while (capturing) {
                 val count = audioRecord?.read(
@@ -427,24 +434,76 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
 
                     if (!capturing) break
 
-                    // Ignore partial results to prevent repeated or invented speech.
-                    if (!completed) continue
+                    if (!completed) {
+                        // Use only the prefix that remains unchanged across consecutive
+                        // Vosk partial updates. Keep the last two words as context.
+                        val partialObject = JSONObject(
+                            currentRecognizer.partialResult ?: "{}"
+                        )
+                        val partialWords = partialObject.optString("partial")
+                            .lowercase()
+                            .replace(Regex("[^a-z0-9 ]"), " ")
+                            .trim()
+                            .split(Regex("\\s+"))
+                            .filter { it.isNotBlank() }
+
+                        var stableCount = 0
+                        while (
+                            stableCount < previousPartialWords.size &&
+                            stableCount < partialWords.size &&
+                            previousPartialWords[stableCount] == partialWords[stableCount]
+                        ) {
+                            stableCount++
+                        }
+
+                        val safeEnd = stableCount - 2
+                        val availableStableWords = safeEnd - committedWords.size
+                        if (availableStableWords >= 4) {
+                            val chunkSize = minOf(availableStableWords, 8)
+                            val chunk = partialWords
+                                .drop(committedWords.size)
+                                .take(chunkSize)
+                                .joinToString(" ")
+
+                            committedWords = partialWords
+                                .take(committedWords.size + chunkSize)
+
+                            if (chunk.isNotBlank()) {
+                                Log.d(TAG, "Accepted stable live speech: $chunk")
+                                translateAndSpeak(chunk)
+                            }
+                        }
+
+                        previousPartialWords = partialWords
+                        continue
+                    }
 
                     val resultObject = JSONObject(
                         currentRecognizer.result ?: "{}"
                     )
-                    val finalText = resultObject
+                    val recognizedText = resultObject
                         .optString("text")
                         .trim()
 
-                    if (finalText.isBlank()) continue
-
-                    val words = finalText
+                    val allWords = recognizedText
                         .lowercase()
                         .replace(Regex("[^a-z0-9 ]"), " ")
                         .trim()
                         .split(Regex("\\s+"))
                         .filter { it.isNotBlank() }
+
+                    // Final Vosk text flushes only the words not already sent
+                    // from stable partial results.
+                    val words = if (committedWords.isNotEmpty()) {
+                        allWords.drop(minOf(committedWords.size, allWords.size))
+                    } else {
+                        allWords
+                    }
+                    committedWords = emptyList()
+                    previousPartialWords = emptyList()
+                    val finalText = words.joinToString(" ")
+
+                    if (finalText.isBlank()) continue
 
                     if (words.size !in 2..28) {
                         Log.d(TAG, "Rejected short/long recognition: $finalText")
@@ -581,12 +640,19 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
 
         if (pendingTts.get() >= MAX_PENDING_TTS) return
 
-        Thread {
+        if (pendingTranslations.incrementAndGet() > 2) {
+            pendingTranslations.decrementAndGet()
+            Log.w(TAG, "Live translation queue full; dropping this chunk")
+            return
+        }
+
+        translationExecutor.execute {
             try {
+                if (!capturing || requestGeneration != sessionGeneration.get()) return@execute
                 val translated = GeminiTranslator.translate(cleanText, "English")
-                if (!capturing || requestGeneration != sessionGeneration.get()) return@Thread
-                if (translated.isBlank() || !ttsReady) return@Thread
-                if (pendingTts.get() >= MAX_PENDING_TTS) return@Thread
+                if (!capturing || requestGeneration != sessionGeneration.get()) return@execute
+                if (translated.isBlank() || !ttsReady) return@execute
+                if (pendingTts.get() >= MAX_PENDING_TTS) return@execute
 
                 Handler(Looper.getMainLooper()).post {
                     if (!capturing || requestGeneration != sessionGeneration.get()) return@post
@@ -617,8 +683,10 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
                 if (capturing && requestGeneration == sessionGeneration.get()) {
                     Log.e(TAG, "Gemini translation failed", error)
                 }
+            } finally {
+                pendingTranslations.decrementAndGet()
             }
-        }.apply { name = "RoyalGeminiTranslate"; start() }
+        }
     }
 
     private fun buildNotification(message: String): Notification {
@@ -743,6 +811,8 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
         } catch (e: Exception) {
             Log.e(TAG, "Projection stop failed", e)
         }
+
+        translationExecutor.shutdownNow()
 
         synchronized(ttsLock) {
             try {
