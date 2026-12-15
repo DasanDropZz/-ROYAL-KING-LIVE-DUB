@@ -4,9 +4,13 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.Voice
 
 /**
- * Uses the actual Tamil voices exposed by the phone's installed TTS engine.
- * The engine does not reliably expose gender labels, so the app displays the
- * real voice names and lets the user audition each voice before choosing.
+ * Leaves voice selection to the active system TTS engine (NekoSpeak).
+ *
+ * NekoSpeak's voice IDs exposed to Android are generic locale IDs and do not
+ * reliably identify gender. Calling setVoice() with an alphabetically chosen
+ * ID can override the Male/Female voice selected inside NekoSpeak. Therefore
+ * the app must preserve the engine's selected default voice until it has
+ * reliable gender-labelled voice IDs for automatic switching.
  */
 object TamilVoiceStyle {
     const val PREFS = "royal_king_voice_settings"
@@ -15,8 +19,8 @@ object TamilVoiceStyle {
     data class Style(val name: String)
 
     val styles = listOf(
-        Style("Tamil Voice I"),
-        Style("Tamil Voice II")
+        Style("System selected voice"),
+        Style("System selected voice")
     )
 
     fun availableTamilVoices(tts: TextToSpeech?): List<Voice> =
@@ -27,13 +31,14 @@ object TamilVoiceStyle {
             .orEmpty()
 
     fun voiceLabel(tts: TextToSpeech?, index: Int): String {
-        val voice = availableTamilVoices(tts).getOrNull(index) ?: return "Not available"
-        return voice.name
+        val voices = availableTamilVoices(tts)
+        return voices.getOrNull(index)?.name ?: "NekoSpeak default"
     }
 
-    fun apply(tts: TextToSpeech?, index: Int): Boolean {
-        val selected = availableTamilVoices(tts).getOrNull(index) ?: return false
-        val result = tts?.setVoice(selected) ?: return false
-        return result == TextToSpeech.SUCCESS
-    }
+    /**
+     * Do not call TextToSpeech.setVoice here. The selected NekoSpeak voice
+     * should remain active for both the activity and live dubbing service.
+     */
+    fun apply(tts: TextToSpeech?, index: Int): Boolean =
+        tts != null && availableTamilVoices(tts).isNotEmpty()
 }
