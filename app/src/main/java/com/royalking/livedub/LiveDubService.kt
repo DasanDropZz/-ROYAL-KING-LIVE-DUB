@@ -90,7 +90,8 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
             val voiceStyle = getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
                 .getInt(TamilVoiceStyle.KEY, 0)
                 .coerceIn(0, TamilVoiceStyle.styles.lastIndex)
-            TamilVoiceStyle.apply(tts, voiceStyle)
+            val voiceApplied = TamilVoiceStyle.apply(tts, voiceStyle)
+            Log.d(TAG, "Initial Tamil voice selection applied: $voiceApplied")
 
             ttsReady =
                 result != TextToSpeech.LANG_MISSING_DATA &&
@@ -153,8 +154,8 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
 
             synchronized(ttsLock) {
                 if (ttsReady) {
-                    TamilVoiceStyle.apply(tts, styleIndex)
-                    Log.d(TAG, "Applied live dubbing voice style: " + TamilVoiceStyle.styles[styleIndex].name)
+                    val applied = TamilVoiceStyle.apply(tts, styleIndex)
+                    Log.d(TAG, "Applied actual Tamil voice: " + TamilVoiceStyle.styles[styleIndex].name + ", success=" + applied)
                 }
             }
             return START_STICKY
