@@ -83,9 +83,19 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
     private val ttsLock = Any()
     private lateinit var audioManager: AudioManager
     private var audioFocusRequest: AudioFocusRequest? = null
+    // Keep TTS outside MEDIA/GAME capture usages to prevent the dub
+    // from being re-captured and fed back into speech recognition.
     private val ttsAudioAttributes by lazy {
         AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+    }
+    // Request focus as media so players that honor Android audio focus
+    // can duck their original soundtrack while Tamil speech is playing.
+    private val focusAudioAttributes by lazy {
+        AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
     }
@@ -107,7 +117,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
         audioFocusRequest = AudioFocusRequest.Builder(
             AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
         )
-            .setAudioAttributes(ttsAudioAttributes)
+            .setAudioAttributes(focusAudioAttributes)
             .setWillPauseWhenDucked(false)
             .setOnAudioFocusChangeListener { }
             .build()
@@ -318,16 +328,31 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
 
         connection.connectTimeout = 30000
         connection.readTimeout = 60000
-        connection.connect()
-
-        try {
-            connection.inputStream.use { input ->
+        // Prefer the model bundled in the APK so first-time live dubbing
+        // does not wait for a large network download. Keep the download
+        // fallback for builds created without the bundled asset.
+        val bundledModelCopied = try {
+            assets.open("vosk-model-en-us-0.15.zip").use { input ->
                 FileOutputStream(zipFile).use { output ->
                     input.copyTo(output)
                 }
             }
-        } finally {
-            connection.disconnect()
+            true
+        } catch (_: java.io.IOException) {
+            false
+        }
+
+        if (!bundledModelCopied) {
+            connection.connect()
+            try {
+                connection.inputStream.use { input ->
+                    FileOutputStream(zipFile).use { output ->
+                        input.copyTo(output)
+                    }
+                }
+            } finally {
+                connection.disconnect()
+            }
         }
 
         if (zipFile.length() < 1000000L) {
