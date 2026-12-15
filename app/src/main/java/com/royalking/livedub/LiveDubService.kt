@@ -105,7 +105,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
             .setWillPauseWhenDucked(false)
             .setOnAudioFocusChangeListener { }
             .build()
-        tts = TextToSpeech(this, this)
+        tts = TextToSpeech(this, this, "com.nekospeak.tts")
     }
 
     override fun onInit(status: Int) {
