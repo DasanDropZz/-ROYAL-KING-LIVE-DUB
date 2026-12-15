@@ -166,7 +166,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             val voices = TamilVoiceStyle.availableTamilVoices(tts)
             if (voices.size >= 2) {
                 TamilVoiceStyle.apply(tts, selectedVoiceStyle)
-                status = "Tamil voices ready: Female Voice I / Male Voice II."
+                status = "Tamil voices detected: ${voices.take(2).joinToString(" / ") { it.name }}"
             } else {
                 status = "Only ${voices.size} Tamil voice(s) detected by the speech engine."
             }
