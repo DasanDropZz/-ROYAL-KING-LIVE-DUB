@@ -9,11 +9,14 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
+import android.os.Bundle
 import android.os.IBinder
 import android.os.Handler
 import android.os.Looper
@@ -70,6 +73,14 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
     private val sessionGeneration = AtomicLong(0)
     private val duplicateLock = Any()
     private val ttsLock = Any()
+    private lateinit var audioManager: AudioManager
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private val ttsAudioAttributes by lazy {
+        AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+    }
 
     private var lastSpokenText = ""
     private var lastSpokenTime = 0L
@@ -81,11 +92,20 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        audioFocusRequest = AudioFocusRequest.Builder(
+            AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+        )
+            .setAudioAttributes(ttsAudioAttributes)
+            .setWillPauseWhenDucked(false)
+            .setOnAudioFocusChangeListener { }
+            .build()
         tts = TextToSpeech(this, this)
     }
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
+            tts?.setAudioAttributes(ttsAudioAttributes)
             val result = tts?.setLanguage(Locale("ta", "IN"))
             val voiceStyle = getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
                 .getInt(TamilVoiceStyle.KEY, 0)
@@ -104,25 +124,28 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
                     }
 
                     override fun onDone(utteranceId: String?) {
-                        pendingTts.updateAndGet {
+                        val remaining = pendingTts.updateAndGet {
                             (it - 1).coerceAtLeast(0)
                         }
+                        if (remaining == 0) abandonDubbingAudioFocus()
                     }
 
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) {
-                        pendingTts.updateAndGet {
+                        val remaining = pendingTts.updateAndGet {
                             (it - 1).coerceAtLeast(0)
                         }
+                        if (remaining == 0) abandonDubbingAudioFocus()
                     }
 
                     override fun onError(
                         utteranceId: String?,
                         errorCode: Int
                     ) {
-                        pendingTts.updateAndGet {
+                        val remaining = pendingTts.updateAndGet {
                             (it - 1).coerceAtLeast(0)
                         }
+                        if (remaining == 0) abandonDubbingAudioFocus()
                     }
 
                     override fun onStop(
@@ -571,15 +594,22 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
                         if (!capturing || requestGeneration != sessionGeneration.get()) return@synchronized
                         Log.d(TAG, "English: $cleanText")
                         Log.d(TAG, "Tamil (Gemini): $translated")
+                        if (!requestDubbingAudioFocus()) {
+                            Log.w(TAG, "Could not obtain audio focus for Tamil dubbing")
+                        }
                         pendingTts.incrementAndGet()
+                        val volumeParams = Bundle().apply {
+                            putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
+                        }
                         val result = tts?.speak(
                             translated,
                             TextToSpeech.QUEUE_ADD,
-                            null,
+                            volumeParams,
                             "royal-${System.currentTimeMillis()}"
                         )
                         if (result == TextToSpeech.ERROR) {
-                            pendingTts.updateAndGet { (it - 1).coerceAtLeast(0) }
+                            val remaining = pendingTts.updateAndGet { (it - 1).coerceAtLeast(0) }
+                            if (remaining == 0) abandonDubbingAudioFocus()
                         }
                     }
                 }
@@ -628,6 +658,22 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun requestDubbingAudioFocus(): Boolean {
+        val request = audioFocusRequest ?: return false
+        return audioManager.requestAudioFocus(request) ==
+            AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+    }
+
+    private fun abandonDubbingAudioFocus() {
+        audioFocusRequest?.let { request ->
+            try {
+                audioManager.abandonAudioFocusRequest(request)
+            } catch (error: Exception) {
+                Log.w(TAG, "Audio focus release failed", error)
+            }
+        }
+    }
+
     private fun stopCapture() {
         // Invalidate all pending translation results first.
         sessionGeneration.incrementAndGet()
@@ -643,6 +689,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
             }
 
             pendingTts.set(0)
+            abandonDubbingAudioFocus()
         }
 
         try {
