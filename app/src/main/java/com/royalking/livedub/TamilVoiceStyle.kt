@@ -4,11 +4,8 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.Voice
 
 /**
- * Selects the installed Tamil voice explicitly.
- *
- * The user confirmed that the first Tamil voice exposed by NekoSpeak is
- * female and the second is male. Keep this order stable and apply the
- * selected Voice object after setLanguage() has selected Tamil.
+ * Shows the Tamil voices exposed by the active TTS engine without guessing
+ * their gender. The engine's voice IDs are not reliable gender labels.
  */
 object TamilVoiceStyle {
     const val PREFS = "royal_king_voice_settings"
@@ -17,8 +14,8 @@ object TamilVoiceStyle {
     data class Style(val name: String)
 
     val styles = listOf(
-        Style("Female"),
-        Style("Male")
+        Style("Tamil voice 1"),
+        Style("Tamil voice 2")
     )
 
     fun availableTamilVoices(tts: TextToSpeech?): List<Voice> =
@@ -29,15 +26,15 @@ object TamilVoiceStyle {
             .orEmpty()
 
     fun voiceLabel(tts: TextToSpeech?, index: Int): String {
-        val voices = availableTamilVoices(tts)
-        val voice = voices.getOrNull(index) ?: return "Tamil voice unavailable"
-        val gender = styles.getOrNull(index)?.name ?: "Tamil"
-        return "$gender • ${voice.name}"
+        val voice = availableTamilVoices(tts).getOrNull(index)
+            ?: return "Tamil voice unavailable"
+        return voice.name
     }
 
-    fun apply(tts: TextToSpeech?, index: Int): Boolean {
-        tts ?: return false
-        val voice = availableTamilVoices(tts).getOrNull(index) ?: return false
-        return tts.setVoice(voice) == TextToSpeech.SUCCESS
-    }
+    /**
+     * Do not force a voice until the active engine's IDs are verified.
+     * This preserves the voice configured inside the user's TTS engine.
+     */
+    fun apply(tts: TextToSpeech?, index: Int): Boolean =
+        tts != null && availableTamilVoices(tts).isNotEmpty()
 }
