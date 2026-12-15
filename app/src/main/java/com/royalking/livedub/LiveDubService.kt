@@ -113,7 +113,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
             tts?.setAudioAttributes(ttsAudioAttributes)
             val result = tts?.setLanguage(Locale("ta", "IN"))
             val voiceStyle = getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
-                .getInt(TamilVoiceStyle.KEY, 0)
+                .getInt(TamilVoiceStyle.KEY, 1)
                 .coerceIn(0, TamilVoiceStyle.styles.lastIndex)
             val voiceApplied = TamilVoiceStyle.apply(tts, voiceStyle)
             Log.d(TAG, "Initial Tamil voice selection applied: $voiceApplied")
