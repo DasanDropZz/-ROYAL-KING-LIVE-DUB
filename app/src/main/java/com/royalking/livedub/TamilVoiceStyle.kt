@@ -35,6 +35,9 @@ object TamilVoiceStyle {
      * Do not force a voice until the active engine's IDs are verified.
      * This preserves the voice configured inside the user's TTS engine.
      */
-    fun apply(tts: TextToSpeech?, index: Int): Boolean =
-        tts != null && availableTamilVoices(tts).isNotEmpty()
+    fun apply(tts: TextToSpeech?, index: Int): Boolean {
+        val engine = tts ?: return false
+        val voice = availableTamilVoices(engine).getOrNull(index) ?: return false
+        return engine.setVoice(voice) == TextToSpeech.SUCCESS
+    }
 }
