@@ -181,10 +181,16 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
                 .edit().putInt(TamilVoiceStyle.KEY, styleIndex).apply()
 
             synchronized(ttsLock) {
-                if (ttsReady) {
-                    val applied = TamilVoiceStyle.apply(tts, styleIndex)
-                    Log.d(TAG, "Applied actual Tamil voice: " + TamilVoiceStyle.styles[styleIndex].name + ", success=" + applied)
+                // Recreate the engine connection instead of relying on a voice
+                // switch inside an already-running NekoSpeak synthesis session.
+                ttsReady = false
+                try {
+                    tts?.stop()
+                    tts?.shutdown()
+                } catch (_: Exception) {
                 }
+                tts = TextToSpeech(this, this, "com.nekospeak.tts")
+                Log.d(TAG, "Reinitializing NekoSpeak for voice: ${TamilVoiceStyle.styles[styleIndex].name}")
             }
             return START_STICKY
         }
