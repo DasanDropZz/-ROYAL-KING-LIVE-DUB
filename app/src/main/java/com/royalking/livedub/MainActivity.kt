@@ -504,7 +504,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         val activeVoice = engine.voice?.name ?: "unknown"
         status = "Tamil voice: $activeVoice | Applied: $applied"
 
-        engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+        // Pin the Mithi Flash model and exact selected voice for NekoSpeak.
+        // setVoice() alone can be lost when the engine resolves a request.
+        val synthesisParams = Bundle().apply {
+            putString("com.nekospeak.tts.modelId", "mithi_flash")
+            putString("com.nekospeak.tts.previewVoice", voiceId)
+        }
+        engine.speak(text, TextToSpeech.QUEUE_FLUSH, synthesisParams, utteranceId)
     }
 
     private fun requestScreenCapture() {
