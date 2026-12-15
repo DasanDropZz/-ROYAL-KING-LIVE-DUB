@@ -8,6 +8,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
 
     <application
+        android:icon="@drawable/ic_royal_king"
         android:allowBackup="true"
         android:label="ROYAL KING LIVE DUB"
         android:supportsRtl="true"
