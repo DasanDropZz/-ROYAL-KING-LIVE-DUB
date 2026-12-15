@@ -1,31 +1,54 @@
 package com.royalking.livedub
 
 import android.speech.tts.TextToSpeech
+import android.speech.tts.Voice
+import java.util.Locale
 
 /**
- * Four selectable delivery styles using the Tamil voice installed on the phone.
- * These adjust pitch and speaking rate; they do not install additional voice packs.
+ * Selects the actual Tamil voices installed in the phone's TTS engine.
+ * Voice I is Female and Voice II is Male, as confirmed in Android voice data.
  */
 object TamilVoiceStyle {
     const val PREFS = "royal_king_voice_settings"
     const val KEY = "selected_tamil_voice_style"
 
-    data class Style(
-        val name: String,
-        val pitch: Float,
-        val rate: Float
-    )
+    data class Style(val name: String)
 
     val styles = listOf(
-        Style("Male • Deep", 0.82f, 0.92f),
-        Style("Male • Natural", 0.96f, 1.00f),
-        Style("Female • Soft", 1.18f, 0.96f),
-        Style("Female • Bright", 1.34f, 1.04f)
+        Style("Female • Voice I"),
+        Style("Male • Voice II")
     )
 
-    fun apply(tts: TextToSpeech?, index: Int) {
-        val style = styles[index.coerceIn(0, styles.lastIndex)]
-        tts?.setPitch(style.pitch)
-        tts?.setSpeechRate(style.rate)
+    fun availableTamilVoices(tts: TextToSpeech?): List<Voice> {
+        val candidates = tts?.voices
+            ?.filter { it.locale.language.equals("ta", ignoreCase = true) }
+            .orEmpty()
+            .distinctBy { it.name }
+
+        if (candidates.isEmpty()) return emptyList()
+
+        // Prefer explicit gender markers when the TTS engine exposes them.
+        val female = candidates.firstOrNull {
+            it.name.contains("female", ignoreCase = true)
+        }
+        val male = candidates.firstOrNull {
+            it.name.contains("male", ignoreCase = true) &&
+                !it.name.contains("female", ignoreCase = true)
+        }
+
+        if (female != null && male != null) {
+            return listOf(female, male)
+        }
+
+        // Otherwise retain the engine's own Voice I / Voice II order.
+        return candidates
+    }
+
+    fun apply(tts: TextToSpeech?, index: Int): Boolean {
+        val voices = availableTamilVoices(tts)
+        val selected = voices.getOrNull(index.coerceIn(0, styles.lastIndex))
+            ?: return false
+
+        return tts?.setVoice(selected) == TextToSpeech.SUCCESS
     }
 }
