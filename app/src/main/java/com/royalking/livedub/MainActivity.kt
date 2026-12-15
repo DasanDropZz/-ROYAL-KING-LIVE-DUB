@@ -305,7 +305,19 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                                 selectedVoiceStyle = index
                                                 getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
                                                     .edit().putInt(TamilVoiceStyle.KEY, index).apply()
-                                                val voiceApplied = TamilVoiceStyle.apply(tts, index)
+                                                // Recreate the NekoSpeak connection so the engine starts a fresh
+                                                // synthesis session for the newly selected Tamil voice.
+                                                ttsReady = false
+                                                try {
+                                                    tts?.stop()
+                                                    tts?.shutdown()
+                                                } catch (_: Exception) {
+                                                }
+                                                tts = TextToSpeech(
+                                                    this@MainActivity,
+                                                    this@MainActivity,
+                                                    "com.nekospeak.tts"
+                                                )
                                                 if (screenCaptureStarted) {
                                                     val voiceIntent = Intent(
                                                         this@MainActivity,
@@ -317,11 +329,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                                     startService(voiceIntent)
                                                 }
                                                 voiceMenuExpanded = false
-                                                status = if (voiceApplied) {
-                                                    "Selected voice: ${voice.name}"
-                                                } else {
-                                                    "That Tamil voice is not available in the active TTS engine."
-                                                }
+                                                status = "Switching to ${TamilVoiceStyle.styles[index].name} voice… wait for TTS to reconnect."
                                             }
                                         )
                                     }
