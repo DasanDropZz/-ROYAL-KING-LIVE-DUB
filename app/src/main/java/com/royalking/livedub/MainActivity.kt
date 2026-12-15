@@ -288,15 +288,18 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                     onClick = { voiceMenuExpanded = true },
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text(TamilVoiceStyle.styles[selectedVoiceStyle].name, color = Color.White)
+                                    Text(
+                                        "Voice ${selectedVoiceStyle + 1} • ${TamilVoiceStyle.voiceLabel(tts, selectedVoiceStyle)}",
+                                        color = Color.White
+                                    )
                                 }
                                 DropdownMenu(
                                     expanded = voiceMenuExpanded,
                                     onDismissRequest = { voiceMenuExpanded = false }
                                 ) {
-                                    TamilVoiceStyle.styles.forEachIndexed { index, style ->
+                                    TamilVoiceStyle.availableTamilVoices(tts).take(TamilVoiceStyle.styles.size).forEachIndexed { index, voice ->
                                         DropdownMenuItem(
-                                            text = { Text(style.name) },
+                                            text = { Text("Voice ${index + 1} • ${voice.name}") },
                                             onClick = {
                                                 selectedVoiceStyle = index
                                                 getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
@@ -314,7 +317,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                                 }
                                                 voiceMenuExpanded = false
                                                 status = if (voiceApplied) {
-                                                    "${style.name} selected."
+                                                    "Selected voice: ${voice.name}"
                                                 } else {
                                                     "That Tamil voice is not available in the active TTS engine."
                                                 }
@@ -324,7 +327,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 }
                             }
                             Text(
-                                "Uses the actual Female Voice I and Male Voice II installed on your phone.",
+                                "Choose a Tamil voice by its installed engine name. Tap PLAY TAMIL VOICE to test it.",
                                 color = Color.Gray,
                                 fontSize = 11.sp
                             )
