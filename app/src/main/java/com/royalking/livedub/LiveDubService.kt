@@ -85,6 +85,10 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             val result = tts?.setLanguage(Locale("ta", "IN"))
+            val voiceStyle = getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
+                .getInt(TamilVoiceStyle.KEY, 0)
+                .coerceIn(0, TamilVoiceStyle.styles.lastIndex)
+            TamilVoiceStyle.apply(tts, voiceStyle)
 
             ttsReady =
                 result != TextToSpeech.LANG_MISSING_DATA &&
