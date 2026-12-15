@@ -128,6 +128,8 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
         if (status == TextToSpeech.SUCCESS) {
             tts?.setAudioAttributes(ttsAudioAttributes)
             val result = tts?.setLanguage(Locale("ta", "IN"))
+            // Slightly slower Tamil delivery improves word separation and intelligibility.
+            tts?.setSpeechRate(0.92f)
             val prefs = getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
             val voiceId = TamilVoiceStyle.selectedVoiceId(tts, prefs)
             val voiceApplied = TamilVoiceStyle.apply(tts, voiceId)
