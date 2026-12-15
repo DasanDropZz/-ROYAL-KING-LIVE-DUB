@@ -55,7 +55,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
             "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"
 
         private const val DUPLICATE_WINDOW_MS = 10000L
-        private const val MAX_PENDING_TTS = 2
+        private const val MAX_PENDING_TTS = 1
         private const val ninePitchWindow = 9
     }
 
@@ -85,7 +85,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
     private var audioFocusRequest: AudioFocusRequest? = null
     private val ttsAudioAttributes by lazy {
         AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
     }
@@ -95,6 +95,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
     private var lastAcceptedWords = emptyList<String>()
     private val pitchLock = Any()
     private val recentPitchHz = ArrayList<Float>()
+    private var consecutiveQuietFrames = 0
     private var lastAcceptedTime = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -652,7 +653,14 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
             energy += value * value
         }
         val rms = sqrt(energy / size)
-        if (rms < 180.0) return
+        if (rms < 180.0) {
+            synchronized(pitchLock) {
+                consecutiveQuietFrames++
+                if (consecutiveQuietFrames >= 6) recentPitchHz.clear()
+            }
+            return
+        }
+        synchronized(pitchLock) { consecutiveQuietFrames = 0 }
 
         val minLag = 46
         val maxLag = 213
