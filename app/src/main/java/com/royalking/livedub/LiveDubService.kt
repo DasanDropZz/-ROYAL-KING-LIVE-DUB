@@ -59,7 +59,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
         private const val TAG = "RoyalLiveDub"
 
         private const val DUPLICATE_WINDOW_MS = 10000L
-        private const val MAX_PENDING_TTS = 12
+        private const val MAX_PENDING_TTS = 3
         private const val ninePitchWindow = 9
     }
 
@@ -129,19 +129,21 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
             .setWillPauseWhenDucked(false)
             .setOnAudioFocusChangeListener { }
             .build()
-        tts = TextToSpeech(this, this, "com.nekospeak.tts")
+        tts = TextToSpeech(this, this)
     }
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             tts?.setAudioAttributes(ttsAudioAttributes)
             val result = tts?.setLanguage(Locale("ta", "IN"))
-            // Slightly slower Tamil delivery improves word separation and intelligibility.
-            tts?.setSpeechRate(1.0f)
+            // Use the phone's default Android TTS engine. A small speed lift
+            // keeps live dialogue responsive without making Tamil sound rushed.
+            tts?.setSpeechRate(1.05f)
+            tts?.setPitch(1.0f)
             val prefs = getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
             val voiceId = TamilVoiceStyle.selectedVoiceId(tts, prefs)
             val voiceApplied = TamilVoiceStyle.apply(tts, voiceId)
-            Log.d(TAG, "TTS engine: ${tts?.defaultEngine}; requested voice ID: $voiceId; active voice: ${tts?.voice?.name}; voice apply: $voiceApplied")
+            Log.d(TAG, "System TTS engine: ${tts?.defaultEngine}; requested voice ID: $voiceId; active voice: ${tts?.voice?.name}; voice apply: $voiceApplied")
 
             ttsReady =
                 result != TextToSpeech.LANG_MISSING_DATA &&
@@ -210,15 +212,8 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
                 .edit().putString(TamilVoiceStyle.KEY_VOICE_ID, voiceId).apply()
 
             synchronized(ttsLock) {
-                // Reconnect NekoSpeak to begin a clean synthesis session for this voice.
-                ttsReady = false
-                try {
-                    tts?.stop()
-                    tts?.shutdown()
-                } catch (_: Exception) {
-                }
-                tts = TextToSpeech(this, this, "com.nekospeak.tts")
-                Log.d(TAG, "Reinitializing NekoSpeak for voice ID: $voiceId")
+                val applied = TamilVoiceStyle.apply(tts, voiceId)
+                Log.d(TAG, "Applied system Tamil voice $voiceId: $applied")
             }
             return START_STICKY
         }
@@ -746,14 +741,10 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
             if (recentPitchHz.size < 3) null
             else recentPitchHz.sorted()[recentPitchHz.size / 2]
         }
-        return when {
-            medianPitch != null && medianPitch < 165f -> "mithi:ta:satvik"
-            medianPitch != null && medianPitch > 185f -> "mithi:ta:charvi"
-            else -> {
-                val prefs = getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
-                TamilVoiceStyle.selectedVoiceId(tts, prefs)
-            }
-        }
+        // Keep one selected system Tamil voice for consistency. Pitch heuristics
+        // are not reliable enough to switch voices mid-sentence.
+        val prefs = getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
+        return TamilVoiceStyle.selectedVoiceId(tts, prefs)
     }
 
     // Lightweight expressive delivery based on Tamil dialogue cues.
@@ -798,7 +789,10 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
             lastSpokenTime = now
         }
 
-        if (pendingTts.get() >= MAX_PENDING_TTS) return
+        if (pendingTts.get() >= MAX_PENDING_TTS) {
+            Log.w(TAG, "TTS backlog full; dropping stale live chunk")
+            return
+        }
 
         if (pendingTranslations.incrementAndGet() > 12) {
             pendingTranslations.decrementAndGet()
@@ -809,7 +803,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
         translationExecutor.execute {
             try {
                 if (!capturing || requestGeneration != sessionGeneration.get()) return@execute
-                val translated = GeminiTranslator.translate(cleanText, selectedSourceLanguage)
+                val translated = GeminiTranslator.translateLive(cleanText, selectedSourceLanguage)
                 if (!capturing || requestGeneration != sessionGeneration.get()) return@execute
                 if (translated.isBlank() || !ttsReady) return@execute
                 if (pendingTts.get() >= MAX_PENDING_TTS) return@execute
@@ -826,13 +820,15 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
                         pendingTts.incrementAndGet()
                         val prosody = dialogueProsody(translated)
                         val volumeParams = Bundle().apply {
-                            // Keep NekoSpeak at Android's maximum supported TTS gain.
                             putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
-                            // Per-utterance pace and pitch hints add subtle expression where supported by the TTS engine.
-                            putString("rate", prosody.first.toString())
-                            putString("pitch", prosody.second.toString())
-                            putString("com.nekospeak.tts.modelId", "mithi_flash")
-                            putString("com.nekospeak.tts.previewVoice", chunkVoiceId)
+                            putInt(
+                                TextToSpeech.Engine.KEY_PARAM_RATE,
+                                (105 * prosody.first).toInt().coerceIn(85, 125)
+                            )
+                            putInt(
+                                TextToSpeech.Engine.KEY_PARAM_PITCH,
+                                (100 * prosody.second).toInt().coerceIn(90, 115)
+                            )
                         }
                         val result = tts?.speak(
                             translated,
