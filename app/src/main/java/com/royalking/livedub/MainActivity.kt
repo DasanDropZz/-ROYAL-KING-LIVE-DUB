@@ -8,6 +8,8 @@ import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import android.net.Uri
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -452,7 +454,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     )
 
                     Text(
-                        "Screen-share dubbing uses the selected source language model.",
+                        "Screen-share: English only + floating control. MIC mode supports the listed recognition languages.",
                         color = Color.Gray,
                         fontSize = 11.sp
                     )
@@ -514,6 +516,26 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun requestScreenCapture() {
+        // Playback capture is currently English-only because the bundled Vosk
+        // acoustic model is English. Microphone dubbing remains multilingual
+        // through Android SpeechRecognizer.
+        if (selectedLanguage.label != "English") {
+            status = "Screen-share capture currently supports English only. Choose English for screen dubbing; other languages work in MIC mode."
+            return
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+            !Settings.canDrawOverlays(this)
+        ) {
+            status = "Allow the ROYAL KING floating control, then tap START SCREEN SHARE again."
+            val overlayIntent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:$packageName")
+            )
+            startActivity(overlayIntent)
+            return
+        }
+
         val manager = getSystemService(
             Context.MEDIA_PROJECTION_SERVICE
         ) as MediaProjectionManager
