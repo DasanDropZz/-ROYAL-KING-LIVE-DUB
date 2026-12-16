@@ -114,6 +114,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         LiveDubService.EXTRA_RESULT_DATA,
                         result.data
                     )
+                    putExtra(
+                        LiveDubService.EXTRA_SOURCE_LANGUAGE,
+                        selectedLanguage.label
+                    )
                 }
 
                 try {
@@ -454,7 +458,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     )
 
                     Text(
-                        "Screen-share: English only + floating control. MIC mode supports the listed recognition languages.",
+                        "Screen-share supports English, Hindi, Telugu, French, Spanish, German, Japanese, Korean and Chinese models. First use downloads that language model.",
                         color = Color.Gray,
                         fontSize = 11.sp
                     )
@@ -516,11 +520,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun requestScreenCapture() {
-        // Playback capture is currently English-only because the bundled Vosk
-        // acoustic model is English. Microphone dubbing remains multilingual
-        // through Android SpeechRecognizer.
-        if (selectedLanguage.label != "English") {
-            status = "Screen-share capture currently supports English only. Choose English for screen dubbing; other languages work in MIC mode."
+        val screenSupportedLanguages = setOf(
+            "English", "Hindi", "Telugu", "French", "Spanish",
+            "German", "Japanese", "Korean", "Chinese"
+        )
+        if (selectedLanguage.label !in screenSupportedLanguages) {
+            status = "Screen-share STT model is not available for ${selectedLanguage.label} yet. MIC mode can still use Android speech recognition."
             return
         }
 
