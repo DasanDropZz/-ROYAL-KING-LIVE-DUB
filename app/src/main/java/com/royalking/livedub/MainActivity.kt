@@ -174,7 +174,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 prefs.edit().putString(TamilVoiceStyle.KEY_VOICE_ID, selectedVoiceId).apply()
             }
             val voices = TamilVoiceStyle.availableTamilVoices(tts)
-            val installedEngines = tts?.engines.orEmpty().joinToString(" / ") { "${it.label} [${it.name}]" }
             status = "System Tamil voices detected: ${voices.size} | Active: ${tts?.voice?.name ?: "unknown"} | Engine: ${tts?.defaultEngine ?: "system default"}"
         }
     }
@@ -496,7 +495,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    // Re-apply the chosen NekoSpeak voice immediately before every utterance.
+    // Re-apply the selected Android system Tamil voice before every utterance.
     // Some TTS engines fall back to their default voice between language and speak calls.
     private fun speakTamil(text: String, utteranceId: String) {
         val engine = tts ?: return
