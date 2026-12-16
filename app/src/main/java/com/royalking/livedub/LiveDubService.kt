@@ -49,6 +49,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
     companion object {
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
+        const val EXTRA_SOURCE_LANGUAGE = "source_language"
         const val ACTION_SET_VOICE_STYLE = "com.royalking.livedub.SET_VOICE_STYLE"
         const val EXTRA_VOICE_STYLE = "voice_style" // legacy compatibility
         const val EXTRA_VOICE_ID = "voice_id"
@@ -57,15 +58,14 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
         private const val NOTIFICATION_ID = 101
         private const val TAG = "RoyalLiveDub"
 
-        private const val MODEL_URL =
-            "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"
-
         private const val DUPLICATE_WINDOW_MS = 10000L
         private const val MAX_PENDING_TTS = 12
         private const val ninePitchWindow = 9
     }
 
     private var projection: MediaProjection? = null
+    @Volatile
+    private var selectedSourceLanguage = "English"
     private var windowManager: WindowManager? = null
     private var floatingControls: android.view.View? = null
     private var audioRecord: AudioRecord? = null
@@ -246,6 +246,9 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
             return START_NOT_STICKY
         }
 
+        selectedSourceLanguage = intent?.getStringExtra(EXTRA_SOURCE_LANGUAGE)
+            ?.takeIf { it.isNotBlank() } ?: "English"
+
         val resultCode =
             intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
 
@@ -291,8 +294,8 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
 
             Thread {
                 try {
-                    updateNotification("Loading English speech model...")
-                    prepareModel()
+                    updateNotification("Loading $selectedSourceLanguage speech model...")
+                    prepareModel(selectedSourceLanguage)
 
                     if (!capturing && projection != null) {
                         startAudioCapture()
@@ -313,54 +316,74 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
         return START_NOT_STICKY
     }
 
-    private fun prepareModel() {
-        val modelDirectory = File(filesDir, "vosk-model-en-us")
+    private data class VoskModelSpec(
+        val folderName: String,
+        val downloadUrl: String,
+        val bundledAsset: String? = null
+    )
 
+    private fun modelSpec(language: String): VoskModelSpec {
+        val base = "https://alphacephei.com/vosk/models/"
+        return when (language) {
+            "English" -> VoskModelSpec(
+                "vosk-model-small-en-us-0.15",
+                base + "vosk-model-small-en-us-0.15.zip",
+                "vosk-model-en-us-0.15.zip"
+            )
+            "Hindi" -> VoskModelSpec("vosk-model-small-hi-0.22", base + "vosk-model-small-hi-0.22.zip")
+            "Telugu" -> VoskModelSpec("vosk-model-small-te-0.42", base + "vosk-model-small-te-0.42.zip")
+            "French" -> VoskModelSpec("vosk-model-small-fr-0.22", base + "vosk-model-small-fr-0.22.zip")
+            "Spanish" -> VoskModelSpec("vosk-model-small-es-0.42", base + "vosk-model-small-es-0.42.zip")
+            "German" -> VoskModelSpec("vosk-model-small-de-0.15", base + "vosk-model-small-de-0.15.zip")
+            "Japanese" -> VoskModelSpec("vosk-model-small-ja-0.22", base + "vosk-model-small-ja-0.22.zip")
+            "Korean" -> VoskModelSpec("vosk-model-small-ko-0.22", base + "vosk-model-small-ko-0.22.zip")
+            "Chinese" -> VoskModelSpec("vosk-model-small-cn-0.22", base + "vosk-model-small-cn-0.22.zip")
+            else -> throw IllegalArgumentException("Screen dubbing model is not available for $language")
+        }
+    }
+
+    private fun prepareModel(language: String) {
+        val spec = modelSpec(language)
+        val modelDirectory = File(filesDir, "vosk-${language.lowercase(Locale.ROOT)}")
         val acousticModel = File(modelDirectory, "am")
         val graphDirectory = File(modelDirectory, "graph")
 
         if (!acousticModel.exists() || !graphDirectory.exists()) {
-            downloadAndExtractModel(modelDirectory)
+            downloadAndExtractModel(modelDirectory, spec)
         }
 
         model = Model(modelDirectory.absolutePath)
-        // Keep the Vosk API compatible with the version bundled in this project.
         recognizer = Recognizer(model, 16000.0f)
-
-
-
-        updateNotification("English speech model ready")
+        updateNotification("$language speech model ready")
     }
 
-    private fun downloadAndExtractModel(destination: File) {
-        val zipFile = File(filesDir, "vosk-en-model.zip")
+    private fun downloadAndExtractModel(destination: File, spec: VoskModelSpec) {
+        val zipFile = File(filesDir, "${spec.folderName}.zip")
+        var bundledModelCopied = false
 
-        val connection =
-            URL(MODEL_URL).openConnection() as HttpURLConnection
-
-        connection.connectTimeout = 30000
-        connection.readTimeout = 60000
-        // Prefer the model bundled in the APK so first-time live dubbing
-        // does not wait for a large network download. Keep the download
-        // fallback for builds created without the bundled asset.
-        val bundledModelCopied = try {
-            assets.open("vosk-model-en-us-0.15.zip").use { input ->
-                FileOutputStream(zipFile).use { output ->
-                    input.copyTo(output)
+        if (spec.bundledAsset != null) {
+            bundledModelCopied = try {
+                assets.open(spec.bundledAsset).use { input ->
+                    FileOutputStream(zipFile).use { output -> input.copyTo(output) }
                 }
+                true
+            } catch (_: java.io.IOException) {
+                false
             }
-            true
-        } catch (_: java.io.IOException) {
-            false
         }
 
         if (!bundledModelCopied) {
-            connection.connect()
+            val connection = URL(spec.downloadUrl).openConnection() as HttpURLConnection
+            connection.connectTimeout = 30000
+            connection.readTimeout = 120000
+            connection.instanceFollowRedirects = true
             try {
+                connection.connect()
+                if (connection.responseCode !in 200..299) {
+                    throw IllegalStateException("Speech model download failed (HTTP ${connection.responseCode})")
+                }
                 connection.inputStream.use { input ->
-                    FileOutputStream(zipFile).use { output ->
-                        input.copyTo(output)
-                    }
+                    FileOutputStream(zipFile).use { output -> input.copyTo(output) }
                 }
             } finally {
                 connection.disconnect()
@@ -368,48 +391,34 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
         }
 
         if (zipFile.length() < 1000000L) {
-            throw IllegalStateException("Model download incomplete")
+            zipFile.delete()
+            throw IllegalStateException("Speech model download incomplete")
         }
 
-        if (destination.exists()) {
-            destination.deleteRecursively()
-        }
-
+        if (destination.exists()) destination.deleteRecursively()
         destination.mkdirs()
 
         ZipInputStream(zipFile.inputStream().buffered()).use { zip ->
             var entry = zip.nextEntry
-
+            val prefix = spec.folderName + "/"
             while (entry != null) {
-                val prefix = "vosk-model-small-en-us-0.15/"
                 val relativeName = entry.name.removePrefix(prefix)
-
                 if (relativeName.isNotEmpty()) {
                     val outputFile = File(destination, relativeName)
-
-                    if (!outputFile.canonicalPath.startsWith(
-                            destination.canonicalPath + File.separator
-                        )
-                    ) {
+                    if (!outputFile.canonicalPath.startsWith(destination.canonicalPath + File.separator)) {
                         throw SecurityException("Invalid model archive path")
                     }
-
                     if (entry.isDirectory) {
                         outputFile.mkdirs()
                     } else {
                         outputFile.parentFile?.mkdirs()
-
-                        FileOutputStream(outputFile).use { output ->
-                            zip.copyTo(output)
-                        }
+                        FileOutputStream(outputFile).use { output -> zip.copyTo(output) }
                     }
                 }
-
                 zip.closeEntry()
                 entry = zip.nextEntry
             }
         }
-
         zipFile.delete()
     }
 
@@ -459,7 +468,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
         sessionGeneration.incrementAndGet()
         capturing = true
         audioRecord?.startRecording()
-        updateNotification("Listening for complete English sentences...")
+        updateNotification("Listening for $selectedSourceLanguage speech...")
 
         captureThread = Thread {
             Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
@@ -495,7 +504,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
                         )
                         val partialWords = partialObject.optString("partial")
                             .lowercase()
-                            .replace(Regex("[^a-z0-9 ]"), " ")
+                            .replace(Regex("[^\\p{L}\\p{N} ]"), " ")
                             .trim()
                             .split(Regex("\\s+"))
                             .filter { it.isNotBlank() }
@@ -542,7 +551,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
 
                     val allWords = recognizedText
                         .lowercase()
-                        .replace(Regex("[^a-z0-9 ]"), " ")
+                        .replace(Regex("[^\\p{L}\\p{N} ]"), " ")
                         .trim()
                         .split(Regex("\\s+"))
                         .filter { it.isNotBlank() }
@@ -778,7 +787,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
         val requestGeneration = sessionGeneration.get()
         val now = System.currentTimeMillis()
         val normalized = cleanText.lowercase()
-            .replace(Regex("[^a-z0-9 ]"), "")
+            .replace(Regex("[^\\p{L}\\p{N} ]"), "")
             .trim()
 
         synchronized(duplicateLock) {
@@ -800,7 +809,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
         translationExecutor.execute {
             try {
                 if (!capturing || requestGeneration != sessionGeneration.get()) return@execute
-                val translated = GeminiTranslator.translate(cleanText, "English")
+                val translated = GeminiTranslator.translate(cleanText, selectedSourceLanguage)
                 if (!capturing || requestGeneration != sessionGeneration.get()) return@execute
                 if (translated.isBlank() || !ttsReady) return@execute
                 if (pendingTts.get() >= MAX_PENDING_TTS) return@execute
