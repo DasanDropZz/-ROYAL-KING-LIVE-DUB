@@ -24,6 +24,12 @@ import android.os.Process
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
+import android.graphics.PixelFormat
+import android.view.Gravity
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
 import org.json.JSONObject
 import org.vosk.Model
 import org.vosk.Recognizer
@@ -60,6 +66,8 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
     }
 
     private var projection: MediaProjection? = null
+    private var windowManager: WindowManager? = null
+    private var floatingControls: android.view.View? = null
     private var audioRecord: AudioRecord? = null
     private var captureThread: Thread? = null
 
@@ -267,6 +275,8 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
                 resultCode,
                 resultData
             )
+
+            showFloatingControls()
 
             projection?.registerCallback(
                 object : MediaProjection.Callback() {
@@ -837,6 +847,82 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun showFloatingControls() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+            !android.provider.Settings.canDrawOverlays(this)
+        ) {
+            Log.w(TAG, "Overlay permission not granted; floating controls unavailable")
+            return
+        }
+
+        try {
+            windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+
+            val panel = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(18, 12, 18, 12)
+                setBackgroundColor(android.graphics.Color.rgb(24, 24, 24))
+            }
+
+            val title = TextView(this).apply {
+                text = "♛ ROYAL DUB"
+                setTextColor(android.graphics.Color.rgb(212, 175, 55))
+                textSize = 14f
+                setPadding(0, 0, 14, 0)
+            }
+
+            val stopButton = Button(this).apply {
+                text = "STOP"
+                setTextColor(android.graphics.Color.WHITE)
+                setBackgroundColor(android.graphics.Color.rgb(150, 30, 30))
+                setOnClickListener {
+                    stopCapture()
+                    stopSelf()
+                }
+            }
+
+            panel.addView(title, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+            panel.addView(stopButton, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.END
+                x = 18
+                y = 150
+            }
+
+            floatingControls = panel
+            windowManager?.addView(panel, params)
+        } catch (error: Exception) {
+            Log.e(TAG, "Could not show floating controls", error)
+            floatingControls = null
+        }
+    }
+
+    private fun removeFloatingControls() {
+        val view = floatingControls ?: return
+        try {
+            windowManager?.removeView(view)
+        } catch (error: Exception) {
+            Log.w(TAG, "Floating controls already removed", error)
+        } finally {
+            floatingControls = null
+            windowManager = null
+        }
+    }
+
     private fun buildNotification(message: String): Notification {
         return Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("ROYAL KING LIVE DUB")
@@ -947,6 +1033,8 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
 
     override fun onDestroy() {
         Log.d(TAG, "Service destroyed")
+
+        removeFloatingControls()
 
         // This prevents delayed ML Kit callbacks from speaking.
         stopCapture()
