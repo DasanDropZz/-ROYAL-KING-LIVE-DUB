@@ -12,22 +12,30 @@ object GeminiTranslator {
         var lastError: Exception? = null
         for (attempt in 1..MAX_ATTEMPTS) {
             try {
-                return translateOnce(text, sourceLanguage)
+                return translateOnce(text, sourceLanguage, 15000, 25000)
             } catch (error: Exception) {
                 lastError = error
                 if (attempt == MAX_ATTEMPTS || !isTemporaryCapacityError(error)) throw error
-                // Retry temporary Gemini capacity spikes with short backoff.
                 Thread.sleep(1000L * attempt)
             }
         }
         throw lastError ?: IllegalStateException("Translation failed")
     }
 
-    private fun translateOnce(text: String, sourceLanguage: String): String {
+    /** Low-wait request path for live audio. Do not let retries build a long dubbing backlog. */
+    fun translateLive(text: String, sourceLanguage: String): String =
+        translateOnce(text, sourceLanguage, 5000, 9000)
+
+    private fun translateOnce(
+        text: String,
+        sourceLanguage: String,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int
+    ): String {
         val connection = (URL(WORKER_URL).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
-            connectTimeout = 15000
-            readTimeout = 25000
+            connectTimeout = connectTimeoutMs
+            readTimeout = readTimeoutMs
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
         }
