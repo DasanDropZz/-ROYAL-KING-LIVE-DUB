@@ -302,23 +302,21 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                     expanded = voiceMenuExpanded,
                                     onDismissRequest = { voiceMenuExpanded = false }
                                 ) {
-                                    TamilVoiceStyle.availableTamilVoices(tts).forEach { voice ->
+                                    TamilVoiceStyle.availableTamilVoices(tts).take(2).forEachIndexed { index, voice ->
                                         DropdownMenuItem(
-                                            text = { Text(voice.name) },
+                                            text = { Text("VOICE ${index + 1} • ${voice.name}") },
                                             onClick = {
                                                 selectedVoiceId = voice.name
                                                 getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
                                                     .edit().putString(TamilVoiceStyle.KEY_VOICE_ID, voice.name).apply()
-                                                ttsReady = false
+
+                                                // Switch the existing Android default TTS instance in place.
                                                 try {
                                                     tts?.stop()
-                                                    tts?.shutdown()
                                                 } catch (_: Exception) {
                                                 }
-                                                tts = TextToSpeech(
-                                                    this@MainActivity,
-                                                    this@MainActivity
-                                                )
+                                                val applied = TamilVoiceStyle.apply(tts, voice.name)
+
                                                 if (screenCaptureStarted) {
                                                     val voiceIntent = Intent(
                                                         this@MainActivity,
@@ -330,14 +328,18 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                                     startService(voiceIntent)
                                                 }
                                                 voiceMenuExpanded = false
-                                                status = "Switching to ${voice.name}… wait for TTS to reconnect."
+                                                status = if (applied) {
+                                                    "VOICE ${index + 1} selected: ${voice.name}"
+                                                } else {
+                                                    "Saved VOICE ${index + 1}. Android TTS is still initializing."
+                                                }
                                             }
                                         )
                                     }
                                 }
                             }
                             Text(
-                                "Tamil voices available in your phone's default Text-to-Speech engine. Tap PLAY TAMIL VOICE to test your selection.",
+                                "Using your phone's Android default TTS engine. Up to two installed Tamil voices are shown below.",
                                 color = Color.Gray,
                                 fontSize = 11.sp
                             )
