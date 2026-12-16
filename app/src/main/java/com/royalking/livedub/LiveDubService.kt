@@ -805,16 +805,12 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
                         }
                         pendingTts.incrementAndGet()
                         val prosody = dialogueProsody(translated)
+                        // Android TextToSpeech rate and pitch are configured through
+                        // the engine setters, not Bundle KEY_PARAM_RATE / KEY_PARAM_PITCH.
+                        tts?.setSpeechRate((1.05f * prosody.first).coerceIn(0.85f, 1.25f))
+                        tts?.setPitch(prosody.second.coerceIn(0.90f, 1.15f))
                         val volumeParams = Bundle().apply {
                             putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
-                            putInt(
-                                TextToSpeech.Engine.KEY_PARAM_RATE,
-                                (105 * prosody.first).toInt().coerceIn(85, 125)
-                            )
-                            putInt(
-                                TextToSpeech.Engine.KEY_PARAM_PITCH,
-                                (100 * prosody.second).toInt().coerceIn(90, 115)
-                            )
                         }
                         val result = tts?.speak(
                             translated,
