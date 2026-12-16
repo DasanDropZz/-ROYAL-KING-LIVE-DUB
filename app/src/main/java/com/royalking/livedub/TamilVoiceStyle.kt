@@ -21,13 +21,13 @@ object TamilVoiceStyle {
         val savedId = prefs.getString(KEY_VOICE_ID, null)
         if (!savedId.isNullOrBlank() && voices.any { it.name == savedId }) return savedId
 
+        // Preserve the voice currently selected by Android whenever it is available.
+        val activeName = tts?.voice?.name
+        if (!activeName.isNullOrBlank() && voices.any { it.name == activeName }) return activeName
+
         // Migrate older numeric choices by position, never by engine-specific voice IDs.
         val legacyIndex = prefs.getInt(KEY, -1)
         if (legacyIndex in voices.indices) return voices[legacyIndex].name
-
-        // Keep the voice selected by Android when it is one of the installed Tamil voices.
-        val activeName = tts?.voice?.name
-        if (!activeName.isNullOrBlank() && voices.any { it.name == activeName }) return activeName
 
         return voices.firstOrNull()?.name.orEmpty()
     }
