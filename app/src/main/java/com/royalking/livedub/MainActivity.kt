@@ -143,7 +143,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        tts = TextToSpeech(this, this, "com.nekospeak.tts")
+        tts = TextToSpeech(this, this)
 
         if (
             Build.VERSION.SDK_INT >= 33 &&
@@ -175,7 +175,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
             val voices = TamilVoiceStyle.availableTamilVoices(tts)
             val installedEngines = tts?.engines.orEmpty().joinToString(" / ") { "${it.label} [${it.name}]" }
-            status = "NekoSpeak Tamil voices detected: ${voices.size} | Active: ${tts?.voice?.name ?: "unknown"} | Engines: $installedEngines"
+            status = "System Tamil voices detected: ${voices.size} | Active: ${tts?.voice?.name ?: "unknown"} | Engine: ${tts?.defaultEngine ?: "system default"}"
         }
     }
 
@@ -318,8 +318,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                                 }
                                                 tts = TextToSpeech(
                                                     this@MainActivity,
-                                                    this@MainActivity,
-                                                    "com.nekospeak.tts"
+                                                    this@MainActivity
                                                 )
                                                 if (screenCaptureStarted) {
                                                     val voiceIntent = Intent(
@@ -339,7 +338,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 }
                             }
                             Text(
-                                "All Tamil voices detected from NekoSpeak are listed here. Tap PLAY TAMIL VOICE to test your selection.",
+                                "Tamil voices available in your phone's default Text-to-Speech engine. Tap PLAY TAMIL VOICE to test your selection.",
                                 color = Color.Gray,
                                 fontSize = 11.sp
                             )
@@ -510,11 +509,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         val activeVoice = engine.voice?.name ?: "unknown"
         status = "Tamil voice: $activeVoice | Applied: $applied"
 
-        // Pin the Mithi Flash model and exact selected voice for NekoSpeak.
-        // setVoice() alone can be lost when the engine resolves a request.
         val synthesisParams = Bundle().apply {
-            putString("com.nekospeak.tts.modelId", "mithi_flash")
-            putString("com.nekospeak.tts.previewVoice", voiceId)
+            putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
         }
         engine.speak(text, TextToSpeech.QUEUE_FLUSH, synthesisParams, utteranceId)
     }
