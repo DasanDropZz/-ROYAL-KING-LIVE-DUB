@@ -198,18 +198,13 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
     ): Int {
 
         if (intent?.action == ACTION_SET_VOICE_STYLE) {
+            val prefs = getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
             val voiceId = intent.getStringExtra(EXTRA_VOICE_ID)
-                ?: run {
-                    val legacyIndex = intent.getIntExtra(
-                        EXTRA_VOICE_STYLE,
-                        getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
-                            .getInt(TamilVoiceStyle.KEY, 0)
-                    )
-                    if (legacyIndex == 1) "indic:ta:male" else "indic:ta:female"
-                }
+                ?: TamilVoiceStyle.selectedVoiceId(tts, prefs)
 
-            getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
-                .edit().putString(TamilVoiceStyle.KEY_VOICE_ID, voiceId).apply()
+            if (voiceId.isNotBlank()) {
+                prefs.edit().putString(TamilVoiceStyle.KEY_VOICE_ID, voiceId).apply()
+            }
 
             synchronized(ttsLock) {
                 val applied = TamilVoiceStyle.apply(tts, voiceId)
@@ -468,8 +463,9 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
         captureThread = Thread {
             Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
             val buffer = ShortArray(bufferSize)
-            var previousPartialWords = emptyList<String>()
-            var committedWords = emptyList<String>()
+            // Do not translate Vosk partial prefixes. They are incomplete fragments
+            // (often 2-6 words) and make the Tamil output sound like disconnected sentences.
+            // Wait for Vosk's endpointed final utterance, then translate it as one dialogue turn.
 
             while (capturing) {
                 val count = audioRecord?.read(
@@ -492,75 +488,20 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
                     if (!capturing) break
 
                     if (!completed) {
-                        // Use only the prefix that remains unchanged across consecutive
-                        // Vosk partial updates. Keep the last two words as context.
-                        val partialObject = JSONObject(
-                            currentRecognizer.partialResult ?: "{}"
-                        )
-                        val partialWords = partialObject.optString("partial")
-                            .lowercase()
-                            .replace(Regex("[^\\p{L}\\p{N} ]"), " ")
-                            .trim()
-                            .split(Regex("\\s+"))
-                            .filter { it.isNotBlank() }
-
-                        var stableCount = 0
-                        while (
-                            stableCount < previousPartialWords.size &&
-                            stableCount < partialWords.size &&
-                            previousPartialWords[stableCount] == partialWords[stableCount]
-                        ) {
-                            stableCount++
-                        }
-
-                        // Start dubbing after a shorter stable prefix instead of waiting
-                        // for a long sentence. One trailing word is retained as context.
-                        val safeEnd = stableCount
-                        val availableStableWords = safeEnd - committedWords.size
-                        if (availableStableWords >= 2) {
-                            val chunkSize = minOf(availableStableWords, 6)
-                            val chunk = partialWords
-                                .drop(committedWords.size)
-                                .take(chunkSize)
-                                .joinToString(" ")
-
-                            committedWords = partialWords
-                                .take(committedWords.size + chunkSize)
-
-                            if (chunk.isNotBlank()) {
-                                Log.d(TAG, "Accepted stable live speech: $chunk")
-                                translateAndSpeak(chunk)
-                            }
-                        }
-
-                        previousPartialWords = partialWords
+                        // Ignore partial hypotheses; they are not complete dialogue.
                         continue
                     }
 
                     val resultObject = JSONObject(
                         currentRecognizer.result ?: "{}"
                     )
-                    val recognizedText = resultObject
-                        .optString("text")
-                        .trim()
-
-                    val allWords = recognizedText
+                    val finalText = resultObject.optString("text").trim()
+                    val words = finalText
                         .lowercase()
                         .replace(Regex("[^\\p{L}\\p{N} ]"), " ")
                         .trim()
                         .split(Regex("\\s+"))
                         .filter { it.isNotBlank() }
-
-                    // Final Vosk text flushes only the words not already sent
-                    // from stable partial results.
-                    val words = if (committedWords.isNotEmpty()) {
-                        allWords.drop(minOf(committedWords.size, allWords.size))
-                    } else {
-                        allWords
-                    }
-                    committedWords = emptyList()
-                    previousPartialWords = emptyList()
-                    val finalText = words.joinToString(" ")
 
                     if (finalText.isBlank()) continue
 
