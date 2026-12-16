@@ -198,18 +198,13 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
     ): Int {
 
         if (intent?.action == ACTION_SET_VOICE_STYLE) {
+            val prefs = getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
             val voiceId = intent.getStringExtra(EXTRA_VOICE_ID)
-                ?: run {
-                    val legacyIndex = intent.getIntExtra(
-                        EXTRA_VOICE_STYLE,
-                        getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
-                            .getInt(TamilVoiceStyle.KEY, 0)
-                    )
-                    if (legacyIndex == 1) "indic:ta:male" else "indic:ta:female"
-                }
+                ?: TamilVoiceStyle.selectedVoiceId(tts, prefs)
 
-            getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
-                .edit().putString(TamilVoiceStyle.KEY_VOICE_ID, voiceId).apply()
+            if (voiceId.isNotBlank()) {
+                prefs.edit().putString(TamilVoiceStyle.KEY_VOICE_ID, voiceId).apply()
+            }
 
             synchronized(ttsLock) {
                 val applied = TamilVoiceStyle.apply(tts, voiceId)
