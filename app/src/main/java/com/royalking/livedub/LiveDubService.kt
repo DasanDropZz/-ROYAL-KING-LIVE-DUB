@@ -343,7 +343,11 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
         }
 
         model = Model(modelDirectory.absolutePath)
-        recognizer = Recognizer(model, 16000.0f)
+        recognizer = Recognizer(model, 16000.0f).apply {
+            // SHORT endpoint mode reduces the silence wait after a completed phrase.
+            // We still translate only final utterances, so partial fragments are not spoken.
+            setEndpointerMode(1) // Vosk EndpointerMode.SHORT
+        }
         updateNotification("$language speech model ready")
     }
 
