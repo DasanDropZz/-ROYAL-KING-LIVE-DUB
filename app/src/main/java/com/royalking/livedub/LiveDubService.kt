@@ -680,7 +680,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
 
     /**
      * Estimate dominant voiced pitch from captured source audio.
-     * This is a conservative heuristic, not reliable biological gender detection.
+     * Retained for diagnostics only; it does not switch the selected Tamil voice.
      */
     private fun updateSpeakerPitch(samples: ShortArray, count: Int) {
         val size = minOf(count, 1024)
@@ -736,19 +736,8 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun detectedTamilVoiceId(): String {
-        val medianPitch = synchronized(pitchLock) {
-            if (recentPitchHz.size < 3) null
-            else recentPitchHz.sorted()[recentPitchHz.size / 2]
-        }
-        // Keep one selected system Tamil voice for consistency. Pitch heuristics
-        // are not reliable enough to switch voices mid-sentence.
-        val prefs = getSharedPreferences(TamilVoiceStyle.PREFS, MODE_PRIVATE)
-        return TamilVoiceStyle.selectedVoiceId(tts, prefs)
-    }
-
     // Lightweight expressive delivery based on Tamil dialogue cues.
-    // The selected NekoSpeak voice remains unchanged; these are per-utterance prosody hints.
+    // Use light dialogue prosody while keeping the selected Android system voice.
     private fun dialogueProsody(text: String): Pair<Float, Float> {
         val value = text.lowercase()
         val angry = listOf("டேய்", "ஏய்", "போடா", "முட்டாள்", "கொன்ற", "அடி", "சாவ", "அடிச்சு", "வேண்டாம்").any { value.contains(it) } ||
@@ -772,9 +761,6 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
 
         val cleanText = text.trim()
         if (cleanText.length < 4) return
-        // Lock the source-speaker voice choice to this recognized chunk.
-        val chunkVoiceId = detectedTamilVoiceId()
-
         val requestGeneration = sessionGeneration.get()
         val now = System.currentTimeMillis()
         val normalized = cleanText.lowercase()
@@ -794,7 +780,7 @@ class LiveDubService : Service(), TextToSpeech.OnInitListener {
             return
         }
 
-        if (pendingTranslations.incrementAndGet() > 12) {
+        if (pendingTranslations.incrementAndGet() > 2) {
             pendingTranslations.decrementAndGet()
             Log.w(TAG, "Live translation queue full; dropping this chunk")
             return
