@@ -3,7 +3,7 @@ package com.royalking.livedub
 import android.speech.tts.TextToSpeech
 import android.speech.tts.Voice
 
-/** Lists and selects every Tamil voice exposed by the configured TTS engine. */
+/** Uses only Tamil voices exposed by the phone's current Android default TTS engine. */
 object TamilVoiceStyle {
     const val PREFS = "royal_king_voice_settings"
     const val KEY = "selected_tamil_voice_style" // legacy preference
@@ -20,10 +20,16 @@ object TamilVoiceStyle {
         val voices = availableTamilVoices(tts)
         val savedId = prefs.getString(KEY_VOICE_ID, null)
         if (!savedId.isNullOrBlank() && voices.any { it.name == savedId }) return savedId
-        val legacyIndex = prefs.getInt(KEY, 0)
-        val legacyId = if (legacyIndex == 1) "indic:ta:male" else "indic:ta:female"
-        return voices.firstOrNull { it.name.equals(legacyId, ignoreCase = true) }?.name
-            ?: voices.firstOrNull()?.name.orEmpty()
+
+        // Migrate older numeric choices by position, never by engine-specific voice IDs.
+        val legacyIndex = prefs.getInt(KEY, -1)
+        if (legacyIndex in voices.indices) return voices[legacyIndex].name
+
+        // Keep the voice selected by Android when it is one of the installed Tamil voices.
+        val activeName = tts?.voice?.name
+        if (!activeName.isNullOrBlank() && voices.any { it.name == activeName }) return activeName
+
+        return voices.firstOrNull()?.name.orEmpty()
     }
 
     fun apply(tts: TextToSpeech?, voiceId: String): Boolean {
